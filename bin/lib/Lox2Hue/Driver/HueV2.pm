@@ -254,4 +254,39 @@ sub list_lights {
 	return \%out;
 }
 
+# Rooms and zones that contain lamps: { v1 number => { name, kind, lights } }.
+# Entertainment configurations are no rooms or zones in v2 and do not appear.
+sub list_groups {
+	my ($self) = @_;
+	my $rooms  = $self->_request('GET', 'resource/room') or return {};
+	my $zones  = $self->_request('GET', 'resource/zone') or return {};
+	my $lights = $self->_request('GET', 'resource/light') or return {};
+	return groups_from_v2($rooms->{data}, $zones->{data}, $lights->{data});
+}
+
+sub groups_from_v2 {
+	my ($rooms, $zones, $lights) = @_;
+	# rooms list devices, zones list lights
+	my (%device_has_light, %is_light);
+	for my $l (@{ $lights || [] }) {
+		$is_light{ $l->{id} } = 1;
+		$device_has_light{ $l->{owner}{rid} } = 1 if $l->{owner};
+	}
+	my %out;
+	for my $pair ([ room => $rooms ], [ zone => $zones ]) {
+		my ($kind, $list) = @$pair;
+		for my $g (@{ $list || [] }) {
+			my ($n) = ($g->{id_v1} // '') =~ m{^/groups/(\d+)$} or next;
+			my $count = 0;
+			for my $c (@{ $g->{children} || [] }) {
+				my $rid = $c->{rid} // '';
+				$count++ if ($c->{rtype} // '') eq 'device' ? $device_has_light{$rid} : $is_light{$rid};
+			}
+			next if !$count;
+			$out{$n} = { name => $g->{metadata}{name} // $n, kind => $kind, lights => $count };
+		}
+	}
+	return \%out;
+}
+
 1;

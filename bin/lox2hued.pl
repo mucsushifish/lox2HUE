@@ -8,6 +8,8 @@
 # <topic>/alloff with a value other than 0 switches all lights off.
 # Wake-up channels (light alarm) are handled by Lox2Hue::Wakeup.
 # The daemon converts the value and sends it to the bridge (see Lox2Hue::*).
+# Several bridges: one controller and driver per bridge, each channel names
+# its bridge (see Lox2Hue::Bridges, Lox2Hue::MultiController).
 
 use strict;
 use warnings;
@@ -19,6 +21,8 @@ use LoxBerry::IO;
 use LoxBerry::Log;
 use LoxBerry::JSON;
 use Lox2Hue::Controller;
+use Lox2Hue::MultiController;
+use Lox2Hue::Bridges qw(bridge_list bridge_key channel_bridge);
 use Lox2Hue::Wakeup;
 use Lox2Hue::Driver::HueV1;
 use Lox2Hue::Driver::HueV2;
@@ -153,28 +157,30 @@ sub load_config {
 }
 
 sub build_driver {
-	my ($c) = @_;
-	my $b = $c->{bridge} || {};
+	my ($b, $log) = @_;
 	my $driver = $b->{driver} || 'huev2';
-	LOGWARN('No bridge address or API user configured') if !$b->{host} || !$b->{user};
+	$log->(4, 'No bridge address or API user configured') if !$b->{host} || !$b->{user};
 	if ($driver eq 'huev1') {
-		LOGINF('Driver: Hue API v1');
+		$log->(6, 'Driver: Hue API v1');
 		return Lox2Hue::Driver::HueV1->new(
 			host  => $b->{host} || '',
 			user  => $b->{user} || '',
 			https => is_enabled($b->{https}),
-			log   => \&logmsg,
+			log   => $log,
 		);
 	}
-	LOGERR("Unknown driver '$driver', using huev2") if $driver ne 'huev2';
-	LOGINF('Driver: Hue API v2 with event stream');
+	$log->(3, "Unknown driver '$driver', using huev2") if $driver ne 'huev2';
+	$log->(6, 'Driver: Hue API v2 with event stream');
 	return Lox2Hue::Driver::HueV2->new(
 		host => $b->{host} || '',
 		user => $b->{user} || '',
-		log  => \&logmsg,
+		log  => $log,
 	);
 }
 
+# One controller per bridge, combined in a Lox2Hue::MultiController. On a
+# reload, drivers with unchanged connection settings and the lamp states of
+# each bridge are kept.
 sub build_controller {
 	my ($c, $old) = @_;
 	my $t = $c->{timing} || {};
@@ -189,23 +195,44 @@ sub build_controller {
 		my @steps = grep { /^\d+$/ } split /\s*,\s*/, $t->{burst_ms};
 		$opts{burst_ms} = \@steps if @steps;
 	}
-	my @channels = @{ $c->{channels} || [] };
-	$_->{enabled} = is_enabled($_->{enabled}) ? 1 : 0 for @channels;
 
-	my $b = $c->{bridge} || {};
-	my $bridge_key = join '|', map { $_ // '' } @$b{qw(driver host user https)};
-	my $driver = $old && $old->{bridge_key} eq $bridge_key ? $old->{driver} : build_driver($c);
+	my @bridges = bridge_list($c);
+	my $multi = @bridges > 1;
+	my %known = map { $_->{id} => 1 } @bridges;
+	my %channels_of;
+	for my $ch (@{ $c->{channels} || [] }) {
+		my %copy = %$ch;
+		$copy{enabled} = is_enabled($copy{enabled}) ? 1 : 0;
+		my $bid = channel_bridge(\%copy, $bridges[0]{id});
+		if (!$known{$bid}) {
+			LOGWARN("Channel '" . ($copy{id} // '') . "': bridge '$bid' is not configured, channel ignored");
+			next;
+		}
+		push @{ $channels_of{$bid} }, \%copy;
+	}
 
-	my $ctl = Lox2Hue::Controller->new(
-		driver   => $driver,
-		log      => \&logmsg,
-		options  => \%opts,
-		slots    => $old ? $old->{slots} : undef,
-		channels => \@channels,
-	);
-	$ctl->{bridge_key} = $bridge_key;
-	LOGINF(scalar($ctl->channel_ids) . ' channel(s) active');
-	return $ctl;
+	my @pairs;
+	for my $b (@bridges) {
+		my $bid  = $b->{id};
+		my $name = $b->{name} ? "$bid ($b->{name})" : $bid;
+		my $log  = $multi ? sub { logmsg($_[0], "[Bridge $name] $_[1]") } : \&logmsg;
+		my $key  = bridge_key($b);
+		my $prev = $old ? $old->controller($bid) : undef;
+		my $driver = $prev && $prev->{bridge_key} eq $key ? $prev->{driver} : build_driver($b, $log);
+		my $ctl = Lox2Hue::Controller->new(
+			driver   => $driver,
+			log      => $log,
+			options  => \%opts,
+			slots    => $prev ? $prev->{slots} : undef,
+			channels => $channels_of{$bid} || [],
+		);
+		$ctl->{bridge_key} = $key;
+		$log->(6, scalar($ctl->channel_ids) . ' channel(s) active') if $multi;
+		push @pairs, [ $bid, $ctl ];
+	}
+	my $all = Lox2Hue::MultiController->new(controllers => \@pairs, log => \&logmsg);
+	LOGINF(scalar(@bridges) . ' bridge(s), ' . scalar($all->channel_ids) . ' channel(s) active');
+	return $all;
 }
 
 sub build_wakeup {

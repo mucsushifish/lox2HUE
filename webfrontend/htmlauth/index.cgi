@@ -7,7 +7,8 @@
 # AJAX:   index.cgi?ajax=config     GET  current configuration
 #         index.cgi?ajax=save       POST configuration (JSON body)
 #         index.cgi?ajax=pair       POST create a bridge user (link button)
-#         index.cgi?ajax=lights     GET  lights known to the bridge
+#         index.cgi?ajax=lights     GET  lights known to a bridge (&bridge=<id>)
+#         index.cgi?ajax=targets    GET  lights, rooms and zones of a bridge (&bridge=<id>)
 #         index.cgi?ajax=test       POST send a value to a channel via MQTT
 
 use strict;
@@ -22,6 +23,7 @@ use LoxBerry::IO;
 use lib "$lbpbindir/lib";
 use Lox2Hue::Driver::HueV1;
 use Lox2Hue::Driver::HueV2;
+use Lox2Hue::Bridges qw(bridge_list channel_bridge);
 
 my $cfgfile = "$lbpconfigdir/lox2hue.json";
 my $cgi     = CGI->new;
@@ -101,7 +103,11 @@ sub ajax {
 	my ($action) = @_;
 
 	if ($action eq 'config') {
-		return reply(read_config());
+		# older configurations have a single "bridge"; the page always gets a list
+		my $c = read_config();
+		$c->{bridges} = [ bridge_list($c) ];
+		delete $c->{bridge};
+		return reply($c);
 	}
 
 	if ($action eq 'save') {
@@ -131,13 +137,17 @@ sub ajax {
 		return reply({ user => $user });
 	}
 
-	if ($action eq 'lights') {
-		my $b = read_config()->{bridge} || {};
+	if ($action eq 'lights' || $action eq 'targets') {
+		my @bridges = bridge_list(read_config());
+		my $bid = $cgi->url_param('bridge') // $q->{bridge} // $bridges[0]{id};
+		my ($b) = grep { $_->{id} eq $bid } @bridges;
+		return reply({ error => 'unknown bridge' }) if !$b;
 		return reply({ error => 'bridge not configured' }) if !$b->{host} || !$b->{user};
 		my $drv = ($b->{driver} // '') eq 'huev1'
 			? Lox2Hue::Driver::HueV1->new(host => $b->{host}, user => $b->{user}, https => is_enabled($b->{https}))
 			: Lox2Hue::Driver::HueV2->new(host => $b->{host}, user => $b->{user}, no_events => 1);
-		return reply({ lights => $drv->list_lights });
+		return reply({ lights => $drv->list_lights }) if $action eq 'lights';
+		return reply({ lights => $drv->list_lights, groups => $drv->list_groups });
 	}
 
 	if ($action eq 'test') {
@@ -156,17 +166,33 @@ sub ajax {
 sub validate {
 	my ($in) = @_;
 	my %out;
-	my $b = $in->{bridge} || {};
-	return (undef, 'invalid bridge address') if ($b->{host} // '') ne '' && $b->{host} !~ /^[A-Za-z0-9.\-:]+$/;
-	return (undef, 'invalid API user') if ($b->{user} // '') =~ /[^A-Za-z0-9\-]/;
-	my $driver = $b->{driver} // 'huev2';
-	return (undef, 'invalid driver') if !grep { $_ eq $driver } @DRIVERS;
-	$out{bridge} = {
-		driver => $driver,
-		host   => $b->{host} // '',
-		user   => $b->{user} // '',
-		https  => is_enabled($b->{https}) ? '1' : '0',
-	};
+	my $list = ref $in->{bridges} eq 'ARRAY' ? $in->{bridges} : [ $in->{bridge} || {} ];
+	return (undef, 'at least one bridge is required') if !@$list;
+	my (@bridges, %bseen);
+	for my $b (@$list) {
+		my $bid = $b->{id} // (@$list == 1 ? '1' : '');
+		return (undef, "invalid bridge id '$bid'") if $bid !~ /^[A-Za-z0-9_\-]{1,16}$/;
+		return (undef, "duplicate bridge id '$bid'") if $bseen{$bid}++;
+		return (undef, "bridge $bid: invalid bridge address") if ($b->{host} // '') ne '' && $b->{host} !~ /^[A-Za-z0-9.\-:]+$/;
+		return (undef, "bridge $bid: invalid API user") if ($b->{user} // '') =~ /[^A-Za-z0-9\-]/;
+		my $driver = $b->{driver} // 'huev2';
+		return (undef, "bridge $bid: invalid driver") if !grep { $_ eq $driver } @DRIVERS;
+		my $name = $b->{name} // '';
+		$name =~ s/[<>"&\x00-\x1f]//g;
+		push @bridges, {
+			id     => $bid,
+			name   => substr($name, 0, 40),
+			driver => $driver,
+			host   => $b->{host} // '',
+			user   => $b->{user} // '',
+			https  => is_enabled($b->{https}) ? '1' : '0',
+		};
+	}
+	$out{bridges} = \@bridges;
+	# the first bridge also as "bridge", so an older plugin version still finds it
+	my %first = %{ $bridges[0] };
+	delete @first{qw(id name)};
+	$out{bridge} = \%first;
 
 	my $topic = $in->{mqtt}{topic} // 'lox2hue';
 	return (undef, 'invalid MQTT topic') if $topic !~ m{^[A-Za-z0-9_\-/]+$} || $topic =~ m{^/|/$};
@@ -202,10 +228,13 @@ sub validate {
 		return (undef, "channel $id: invalid lamp/group ID") if $tid !~ /^\d+$/;
 		my ($smin, $smax) = ($ch->{sim_min} // 154, $ch->{sim_max} // 500);
 		return (undef, "channel $id: colour temperature range must be 153-500") if $smin !~ /^\d+$/ || $smax !~ /^\d+$/ || $smin < 153 || $smax > 500 || $smin >= $smax;
+		my $bid = channel_bridge($ch, $bridges[0]{id});
+		return (undef, "channel $id: bridge '$bid' does not exist") if !$bseen{$bid};
 		my $name = $ch->{name} // '';
 		$name =~ s/[<>"&\x00-\x1f]//g;
 		push @channels, {
 			id        => $id,
+			bridge    => $bid,
 			name      => substr($name, 0, 40),
 			enabled   => is_enabled($ch->{enabled}) ? '1' : '0',
 			type      => $type,

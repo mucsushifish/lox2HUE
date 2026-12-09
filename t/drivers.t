@@ -58,4 +58,30 @@ $d->_event({ type => 'update', data => [ { id => 'Z', type => 'zigbee_connectivi
 is($d->get_light(3)->{reachable}, 0, 'connectivity issue -> not reachable');
 is_deeply([ $d->changed ], [ 3 ], 'connectivity event marks lamp as changed');
 
+# Group lists: only rooms and zones with lamps
+my $v1g = Lox2Hue::Driver::HueV1::groups_from_v1({
+	1  => { name => 'Ambient_Front OG', type => 'Room', lights => [ '26', '27' ], recycle => JSON::false },
+	6  => { name => 'Terrasse', type => 'Room', lights => [] },
+	7  => { name => 'Schranklicht', type => 'Zone', lights => [ '3' ] },
+	12 => { name => 'Custom group for $lights', type => 'LightGroup', lights => [ '5' ], recycle => JSON::true },
+	13 => { name => 'Entertainment-Bereich 1', type => 'Entertainment', lights => [ '5' ] },
+});
+is_deeply($v1g, {
+	1 => { name => 'Ambient_Front OG', kind => 'room', lights => 2 },
+	7 => { name => 'Schranklicht', kind => 'zone', lights => 1 },
+}, 'v1 groups: rooms and zones with lamps only');
+
+my $v2g = Lox2Hue::Driver::HueV2::groups_from_v2(
+	[ { id => 'R1', id_v1 => '/groups/1', metadata => { name => 'Ambient_Front OG' },
+	    children => [ { rid => 'D26', rtype => 'device' }, { rid => 'D27', rtype => 'device' }, { rid => 'DS', rtype => 'device' } ] },
+	  { id => 'R6', id_v1 => '/groups/6', metadata => { name => 'Terrasse' }, children => [] },
+	  { id => 'R9', metadata => { name => 'no v1 number' }, children => [ { rid => 'D26', rtype => 'device' } ] } ],
+	[ { id => 'Z7', id_v1 => '/groups/7', metadata => { name => 'Schranklicht' }, children => [ { rid => 'L3', rtype => 'light' } ] } ],
+	[ { id => 'L26', owner => { rid => 'D26' } }, { id => 'L27', owner => { rid => 'D27' } }, { id => 'L3', owner => { rid => 'D3' } } ],
+);
+is_deeply($v2g, {
+	1 => { name => 'Ambient_Front OG', kind => 'room', lights => 2 },
+	7 => { name => 'Schranklicht', kind => 'zone', lights => 1 },
+}, 'v2 groups: lamps counted via devices (rooms) and lights (zones), sensors and empty rooms ignored');
+
 done_testing();

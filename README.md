@@ -12,6 +12,16 @@ Zusätzlich gibt es Kanäle für eine Lichtwecker-Funktion. Hiermit wird die HUE
 
 Die Bridge wird über eine Treiberschicht angesprochen. Standard ist die Hue API v2 (HTTPS) mit Event-Stream: Zustandsänderungen und die Erreichbarkeit der Lampen kommen sofort von der Bridge, statt dass das Plugin sie abfragt. Für die runde Bridge der ersten Generation gibt es einen Treiber für die API v1. Weitere Treiber, etwa für Zigbee2MQTT, können später ergänzt werden.
 
+## Mehrere Bridges
+
+Im Abschnitt Hue-Bridges lassen sich mehrere Bridges anlegen, jede mit eigener ID, Schnittstelle, Adresse und eigenem API-Benutzer. Jeder Kanal gehört zu genau einer Bridge (Spalte Bridge), die Lampen- und Gruppennummern gelten für diese Bridge. Kanal-IDs sind über alle Bridges eindeutig, Loxone sendet also wie bisher an `<topic>/<kanal>`. `alloff` schaltet die Lampen aller Bridges aus.
+
+Der Dienst betreibt je Bridge einen eigenen Treiber mit eigenem Event-Stream und eigener Salven-/Überwachungslogik. Im Log steht vor jeder Meldung `[Bridge <id> (<name>)]`, sobald mehr als eine Bridge eingerichtet ist.
+
+Ältere Konfigurationen mit nur einer Bridge werden ohne Änderung übernommen: die Bridge bekommt die ID `1`, alle Kanäle gehören zu ihr. Beim Speichern schreibt die Oberfläche die erste Bridge zusätzlich in das alte Feld `bridge`.
+
+Hinweis: Die Treiber sprechen die Bridges nacheinander an. Ist eine Bridge nicht erreichbar, verzögern ihre Zeitüberschreitungen (3 Sekunden je Anfrage) auch die Befehle an die andere Bridge.
+
 ## Voraussetzungen
 
 LoxBerry 4.0 oder neuer, weil die Weboberfläche das LoxBerry Design System nutzt. Für die API v2 eine eckige Hue-Bridge mit Firmware ab 1948086000 oder die Bridge Pro.
@@ -58,6 +68,8 @@ Anbindung an den Wecker-Baustein in Loxone (Ausgang A). Buzzertime auf gewünsch
     bin/lox2hued.pl                    Daemon: MQTT-Eingang, Hauptschleife
     bin/lib/Lox2Hue/Convert.pm         Umrechnung Loxone -> Lampenbefehl
     bin/lib/Lox2Hue/Controller.pm      Salve, Überwachung, Zustand je Lampe
+    bin/lib/Lox2Hue/MultiController.pm ein Controller je Bridge, Verteilung der Kanäle
+    bin/lib/Lox2Hue/Bridges.pm         Bridge-Liste aus der Konfiguration (auch altes Format)
     bin/lib/Lox2Hue/Wakeup.pm          Lichtwecker
     bin/lib/Lox2Hue/Driver/HueV2.pm    Treiber Hue API v2 (+ EventStream.pm)
     bin/lib/Lox2Hue/Driver/HueV1.pm    Treiber Hue API v1

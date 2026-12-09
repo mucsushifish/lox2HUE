@@ -106,6 +106,30 @@ sub list_lights {
 	return { map { $_ => $res->{$_}{name} } keys %$res };
 }
 
+# Rooms and zones that contain lamps: { number => { name, kind, lights } }.
+# Entertainment areas, light groups of other apps and empty groups are left out.
+sub list_groups {
+	my ($self) = @_;
+	my $res = $self->_request('GET', 'groups');
+	return {} if !$res || ref $res ne 'HASH';
+	return groups_from_v1($res);
+}
+
+sub groups_from_v1 {
+	my ($res) = @_;
+	my %kind = (Room => 'room', Zone => 'zone');
+	my %out;
+	for my $n (keys %$res) {
+		my $g = $res->{$n};
+		next if ref $g ne 'HASH' || $n !~ /^\d+$/;
+		my $k = $kind{ $g->{type} // '' } or next;
+		my $count = ref $g->{lights} eq 'ARRAY' ? scalar @{ $g->{lights} } : 0;
+		next if !$count || $g->{recycle};
+		$out{$n} = { name => $g->{name} // $n, kind => $k, lights => $count };
+	}
+	return \%out;
+}
+
 # Creates an API user. The link button on the bridge must be pressed first.
 # Returns ($user, undef) or (undef, $error).
 sub pair {
