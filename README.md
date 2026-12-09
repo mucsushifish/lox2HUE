@@ -32,7 +32,7 @@ Das Repository als ZIP herunterladen und in LoxBerry unter Plugin-Verwaltung ins
 
 ## Automatische Updates
 
-Ab Version 0.2.3 bietet das Plugin automatische Updates an. Diese Version muss einmal von Hand installiert werden, danach lässt sich in der LoxBerry-Plugin-Verwaltung wählen, ob LoxBerry nur benachrichtigt oder Releases bzw. Pre-Releases selbst installiert. LoxBerry prüft einmal täglich `release.cfg` und `prerelease.cfg` aus dem main-Branch.
+Ab Version 0.2.3 bietet das Plugin automatische Updates an (in 0.2.3.1 bis 0.2.3.3 waren sie abgeschaltet, ab 0.2.4 wieder an). Die erste Version mit automatischen Updates muss einmal von Hand installiert werden, danach lässt sich in der LoxBerry-Plugin-Verwaltung wählen, ob LoxBerry nur benachrichtigt oder Releases bzw. Pre-Releases selbst installiert. LoxBerry prüft einmal täglich `release.cfg` und `prerelease.cfg` aus dem main-Branch.
 
 Ablauf für ein neues Release:
 
@@ -41,6 +41,10 @@ Ablauf für ein neues Release:
 3. Erst danach in `release.cfg` (bzw. `prerelease.cfg`) `VERSION`, `ARCHIVEURL` und `INFOURL` auf die neue Version setzen und nach main bringen.
 
 `ARCHIVEURL` zeigt auf das Quellcode-Archiv des Tags, ein eigenes ZIP muss nicht hochgeladen werden.
+
+Die Einstellungen bleiben bei jedem Update erhalten: `preupgrade.sh` sichert `lox2hue.json`, bevor LoxBerry den alten Plugin-Ordner löscht, `postupgrade.sh` spielt sie danach zurück. Konfigurationen mit nur einer Bridge liest das Plugin weiterhin als Bridge `1`.
+
+Versionsnummern immer dreistellig vergeben (`0.2.4`, Testversionen `0.3.0-beta.1`). LoxBerry vergleicht nach SemVer; vierstellige Nummern wie `0.2.3.3` vergleicht es nur noch ohne Zusatz, gegen `0.3.0-beta.1` liefert der Vergleich kein Ergebnis und das Update unterbleibt.
 
 ## Anbindung in Loxone
 
