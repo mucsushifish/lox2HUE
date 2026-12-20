@@ -6,6 +6,7 @@ package Lox2Hue::Driver::HueV1;
 # bridge or protocol is behind a channel:
 #   set_light($id, $cmd)   set_group($id, $cmd)   all_off()
 #   get_light($id)  -> { reachable, on, bri, colormode, hue, sat, ct, xy } or undef
+#   list_scenes()   recall_scene($group, $scene)   group_lights($group)
 # $cmd is a hash from Lox2Hue::Convert.
 
 use strict;
@@ -128,6 +129,45 @@ sub groups_from_v1 {
 		$out{$n} = { name => $g->{name} // $n, kind => $k, lights => $count };
 	}
 	return \%out;
+}
+
+# Scenes of the rooms and zones: { group number => [ { id, name } ] }, sorted by
+# name. Only group scenes; light scenes of old apps have no group.
+sub list_scenes {
+	my ($self) = @_;
+	my $res = $self->_request('GET', 'scenes');
+	return {} if !$res || ref $res ne 'HASH';
+	return scenes_from_v1($res);
+}
+
+sub scenes_from_v1 {
+	my ($res) = @_;
+	my %out;
+	for my $id (keys %$res) {
+		my $s = $res->{$id};
+		next if ref $s ne 'HASH' || ($s->{type} // '') ne 'GroupScene' || !defined $s->{group} || $s->{recycle};
+		push @{ $out{ $s->{group} } }, { id => $id, name => $s->{name} // $id };
+	}
+	@$_ = sort { lc $a->{name} cmp lc $b->{name} || $a->{id} cmp $b->{id} } @$_ for values %out;
+	return \%out;
+}
+
+sub recall_scene {
+	my ($self, $group, $scene) = @_;
+	my $res = $self->_request('PUT', "groups/$group/action", { scene => $scene });
+	return 0 if !$res;
+	my @errors = ref $res eq 'ARRAY' ? grep { $_->{error} } @$res : ();
+	$self->{log}->(4, "scene $scene: $_->{error}{description}") for @errors;
+	$self->{log}->(7, "PUT groups/$group/action scene $scene" . (@errors ? ' -> error' : ' -> ok'));
+	return @errors ? 0 : 1;
+}
+
+# Lamp numbers of a group
+sub group_lights {
+	my ($self, $group) = @_;
+	my $res = $self->_request('GET', "groups/$group");
+	return () if !$res || ref $res ne 'HASH' || ref $res->{lights} ne 'ARRAY';
+	return sort { $a <=> $b } @{ $res->{lights} };
 }
 
 # Creates an API user. The link button on the bridge must be pressed first.

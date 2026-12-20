@@ -107,6 +107,33 @@
 </p>
 <div class="lb-form-help hint"><TMPL_VAR MAIN.HELP_WAKEUP></div>
 
+<!-- ============================================================ SCENES -->
+<h2 class="lb-section-title"><TMPL_VAR MAIN.H_SCENES></h2>
+<p><TMPL_VAR MAIN.SCENES_INTRO></p>
+
+<div class="lb-table-scroll">
+<table class="lb-table" id="scenes">
+	<thead>
+		<tr>
+			<th><TMPL_VAR MAIN.COL_ACTIVE></th>
+			<th><TMPL_VAR MAIN.COL_ID></th>
+			<th><TMPL_VAR MAIN.COL_NAME></th>
+			<th><TMPL_VAR MAIN.COL_BRIDGE></th>
+			<th><TMPL_VAR MAIN.COL_GROUP></th>
+			<th><TMPL_VAR MAIN.COL_SCENE_MAP></th>
+			<th></th>
+		</tr>
+	</thead>
+	<tbody></tbody>
+</table>
+</div>
+<p>
+	<button type="button" class="lb-btn lb-btn-sm lb-btn-icon" onclick="addScene();"><i class="pi pi-plus"></i> <TMPL_VAR MAIN.BTN_ADD_SCENE></button>
+	<button type="button" class="lb-btn lb-btn-sm lb-btn-icon" onclick="addSceneChannels();"><i class="pi pi-plus"></i> <TMPL_VAR MAIN.BTN_ADD_SCENES></button>
+	<span id="scenes-status"></span>
+</p>
+<div class="lb-form-help hint"><TMPL_VAR MAIN.HELP_SCENES></div>
+
 <!-- ============================================================ ADVANCED -->
 <details class="lb-collapsible">
 	<summary><TMPL_VAR MAIN.H_ADVANCED></summary>
@@ -209,6 +236,10 @@ var i18n = {
 		zone: "<TMPL_VAR MAIN.KIND_ZONE>"
 	},
 	channelsAdded: "<TMPL_VAR MAIN.JS_CHANNELS_ADDED>",
+	noScenes:     "<TMPL_VAR MAIN.JS_NO_SCENES>",
+	duplicateNumber: "<TMPL_VAR MAIN.JS_DUPLICATE_NUMBER>",
+	sceneMissing: "<TMPL_VAR MAIN.JS_SCENE_MISSING>",
+	scenesNotLoaded: "<TMPL_VAR MAIN.JS_SCENES_NOT_LOADED>",
 	sent:         "<TMPL_VAR MAIN.JS_SENT>",
 	noChannel:    "<TMPL_VAR MAIN.JS_NO_CHANNEL>",
 	remove:       "<TMPL_VAR MAIN.BTN_REMOVE>",
@@ -238,7 +269,8 @@ var i18n = {
 	}
 };
 
-// From the bridges: bridge id -> { lights: { number -> name }, groups: { number -> { name, kind, lights } } }
+// From the bridges: bridge id -> { lights: { number -> name }, groups: { number -> { name, kind, lights } },
+//                                 scenes: { group number -> [ { id, name } ] } }
 var targets = {};
 
 function esc(s) {
@@ -300,7 +332,7 @@ function bridgeOptions(selected) {
 }
 
 function refreshChannelBridges() {
-	$("#channels .ch-bridge").each(function() {
+	$("#channels .ch-bridge, #scenes .sc-bridge").each(function() {
 		$(this).html(bridgeOptions($(this).val()));
 	});
 }
@@ -317,7 +349,7 @@ function removeBridge(btn) {
 	var row = $(btn).closest("tr");
 	if ($("#bridges tbody tr").length <= 1) { alert(i18n.lastBridge); return; }
 	var id = row.find(".br-id").val().trim();
-	var inUse = readChannels().some(function(c) { return c.bridge === id; });
+	var inUse = readChannels().concat(readScenes()).some(function(c) { return c.bridge === id; });
 	if (inUse) { alert(i18n.bridgeInUse.replace("%s", id)); return; }
 	row.remove();
 	delete targets[id];
@@ -498,7 +530,7 @@ function refreshWakeChannels() {
 }
 
 function addWakeup() {
-	var used = readChannels().concat(readWakeups()).map(function(c) { return c.id; });
+	var used = allIds();
 	var n = 1;
 	while (used.indexOf("w" + n) >= 0) n++;
 	$("#wakeups tbody").append(wakeRow({ id: "w" + n, enabled: "1" }));
@@ -509,9 +541,124 @@ function addWakeup() {
 function updateTestChannels() {
 	refreshWakeChannels();
 	var map = {};
-	readChannels().concat(readWakeups()).forEach(function(c) { if (c.id) map[c.id] = c.id + (c.name ? " – " + c.name : ""); });
+	readChannels().concat(readWakeups(), readScenes()).forEach(function(c) { if (c.id) map[c.id] = c.id + (c.name ? " – " + c.name : ""); });
 	map.alloff = "alloff";
 	$("#test_channel").html(options(map, $("#test_channel").val()));
+}
+
+// ---------------------------------------------------------------- scenes
+
+function allIds() {
+	return readChannels().concat(readWakeups(), readScenes()).map(function(c) { return c.id; });
+}
+
+function sceneList(bid, group) {
+	var t = targets[bid || firstBridgeId()] || {};
+	return (t.scenes || {})[group] || [];
+}
+
+// Numbers 1, 2, ... in the order of the bridge's list (sorted by name)
+function defaultSceneMap(bid, group) {
+	var map = {};
+	sceneList(bid, group).forEach(function(s, i) { map[i + 1] = s.id; });
+	return map;
+}
+
+function groupSelect(sc) {
+	var t = targets[sc.bridge || firstBridgeId()] || {};
+	var gl = t.groups || {}, map = {};
+	Object.keys(gl).sort(byNumber).forEach(function(id) {
+		map[id] = id + " – " + gl[id].name + " (" + (i18n.kinds[gl[id].kind] || gl[id].kind) + ")";
+	});
+	if (!Object.keys(map).length) {
+		return '<input class="lb-input sc-group" type="number" min="0" style="width:6em" value="' + esc(sc.group) + '">';
+	}
+	if (sc.group && !(sc.group in map)) map[sc.group] = sc.group + " – " + i18n.missing;
+	if (!sc.group) map[""] = "–";
+	return '<select class="lb-select sc-group">' + options(map, sc.group || "") + '</select>';
+}
+
+// One number field per scene of the room; configured scenes the bridge no longer has stay, marked as missing
+function sceneMapField(sc) {
+	var list = sceneList(sc.bridge, sc.group), numOf = {}, known = {}, rows = [];
+	var m = sc.map || {};
+	Object.keys(m).forEach(function(n) { numOf[m[n]] = n; });
+	list.forEach(function(s) {
+		known[s.id] = 1;
+		rows.push({ id: s.id, name: s.name, n: numOf[s.id] || "" });
+	});
+	Object.keys(m).sort(byNumber).forEach(function(n) {
+		if (!known[m[n]]) rows.push({ id: m[n], name: (list.length ? i18n.sceneMissing : i18n.scenesNotLoaded) + " (" + m[n] + ")", n: n });
+	});
+	if (!rows.length) return '<span class="hint">' + esc(i18n.noScenes) + '</span>';
+	return rows.map(function(r) {
+		return '<div style="white-space:nowrap"><input class="lb-input sc-num" type="number" min="1" max="99" style="width:4.5em" data-scene="' + esc(r.id) + '" value="' + esc(r.n) + '"> ' + esc(r.name) + '</div>';
+	}).join("");
+}
+
+function sceneRow(sc) {
+	return '<tr>' +
+		'<td><label class="lb-toggle"><input type="checkbox" class="sc-enabled"' + (sc.enabled === "0" ? '' : ' checked') + '><span class="lb-toggle-slider"></span></label></td>' +
+		'<td><input class="lb-input sc-id" type="text" style="width:5em" value="' + esc(sc.id) + '"></td>' +
+		'<td><input class="lb-input sc-name" type="text" value="' + esc(sc.name) + '"></td>' +
+		'<td><select class="lb-select sc-bridge">' + bridgeOptions(sc.bridge) + '</select></td>' +
+		'<td class="sc-group-cell">' + groupSelect(sc) + '</td>' +
+		'<td class="sc-map-cell">' + sceneMapField(sc) + '</td>' +
+		'<td><button type="button" class="lb-btn lb-btn-sm lb-btn-danger lb-btn-icon" title="' + esc(i18n.remove) + '" onclick="$(this).closest(\'tr\').remove(); updateTestChannels();"><i class="pi pi-trash"></i></button></td>' +
+		'</tr>';
+}
+
+function readScenes() {
+	return $("#scenes tbody tr").map(function() {
+		var r = $(this), map = {};
+		r.find(".sc-num").each(function() {
+			var n = String($(this).val()).trim();
+			if (n !== "") map[n] = $(this).data("scene");
+		});
+		return {
+			enabled: r.find(".sc-enabled").is(":checked") ? "1" : "0",
+			id:      r.find(".sc-id").val().trim(),
+			name:    r.find(".sc-name").val().trim(),
+			bridge:  r.find(".sc-bridge").val() || firstBridgeId(),
+			group:   String(r.find(".sc-group").val() || "").trim(),
+			map:     map
+		};
+	}).get();
+}
+
+function renderScenes(list) {
+	$("#scenes tbody").html($.map(list, sceneRow).join(""));
+	updateTestChannels();
+}
+
+function nextSceneId(used) {
+	var n = 1;
+	while (used.indexOf("s" + n) >= 0) n++;
+	used.push("s" + n);
+	return "s" + n;
+}
+
+function addScene() {
+	$("#scenes tbody").append(sceneRow({ id: nextSceneId(allIds()), enabled: "1", bridge: firstBridgeId() }));
+	updateTestChannels();
+}
+
+// One scene channel per room or zone with scenes that has none yet
+function addSceneChannels() {
+	var bridges = readBridges().filter(function(b) { return targets[b.id]; });
+	if (!bridges.length) { status("scenes-status", i18n.loadFirst, true); return; }
+	var list = readScenes(), used = allIds(), added = 0;
+	bridges.forEach(function(b) {
+		var t = targets[b.id], have = {};
+		list.forEach(function(sc) { if ((sc.bridge || firstBridgeId()) === b.id) have[sc.group] = 1; });
+		Object.keys(t.scenes || {}).sort(byNumber).forEach(function(g) {
+			if (have[g] || !(t.groups || {})[g]) return;
+			list.push({ id: nextSceneId(used), name: t.groups[g].name, enabled: "1", bridge: b.id, group: g, map: defaultSceneMap(b.id, g) });
+			added++;
+		});
+	});
+	renderScenes(list);
+	status("scenes-status", added ? i18n.channelsAdded.replace("%d", added) : i18n.nothingToAdd, false);
 }
 
 function updateExamples() {
@@ -537,6 +684,7 @@ function loadConfig() {
 		});
 		renderChannels(cfg.channels || []);
 		renderWakeups(cfg.wakeups || []);
+		renderScenes(cfg.scenes || []);
 		updateExamples();
 		loadTargets(true);
 	}).fail(function(xhr) { showSave(i18n.error + " " + xhr.status, true); });
@@ -559,7 +707,7 @@ function loadTargets(quiet) {
 				msgs.push(label + i18n.noLights + (res.error ? " (" + res.error + ")" : ""));
 				return;
 			}
-			targets[b.id] = { lights: res.lights, groups: res.groups || {} };
+			targets[b.id] = { lights: res.lights, groups: res.groups || {}, scenes: res.scenes || {} };
 			msgs.push(label + i18n.targetsLoaded.replace("%l", Object.keys(res.lights).length).replace("%g", Object.keys(res.groups || {}).length));
 		}).fail(function(xhr) {
 			errors++;
@@ -568,6 +716,7 @@ function loadTargets(quiet) {
 			if (--pending) return;
 			// show names in the existing channels
 			renderChannels(readChannels());
+			renderScenes(readScenes());
 			if (!quiet || errors) status("lights-status", msgs.join("; "), errors > 0);
 		});
 	});
@@ -579,7 +728,8 @@ function collect() {
 		mqtt: { topic: $("#mqtt_topic").val().trim() || "lox2hue" },
 		timing: {},
 		channels: readChannels(),
-		wakeups:  readWakeups()
+		wakeups:  readWakeups(),
+		scenes:   readScenes()
 	};
 	["transition_ms", "dimmer_min", "dimmer_max", "burst_ms", "watch_step_ms", "watch_settle_ms", "watch_max_fixes", "off_repeat_ms"].forEach(function(k) {
 		cfg.timing[k] = String($("#" + k).val()).trim();
@@ -595,7 +745,24 @@ function showSave(msg, isError) {
 	if (!isError) setTimeout(function() { $("#save-status").fadeOut(500); }, 2000);
 }
 
+// A number may stand for one scene per channel only
+function duplicateSceneNumber() {
+	var dup = null;
+	$("#scenes tbody tr").each(function() {
+		var seen = {}, id = $(this).find(".sc-id").val().trim();
+		$(this).find(".sc-num").each(function() {
+			var n = String($(this).val()).trim();
+			if (n === "") return;
+			if (seen[n] && !dup) dup = id + ": " + n;
+			seen[n] = 1;
+		});
+	});
+	return dup;
+}
+
 function saveConfig() {
+	var dup = duplicateSceneNumber();
+	if (dup) { showSave(i18n.error + ": " + i18n.duplicateNumber.replace("%s", dup), true); return; }
 	$.ajax({
 		url: "index.cgi?ajax=save", type: "POST", contentType: "application/json",
 		data: JSON.stringify(collect()), dataType: "json"
@@ -647,7 +814,7 @@ $(function() {
 		$(this).data("old", newId);
 		if (oldId && newId && oldId !== newId) {
 			if (targets[oldId]) { targets[newId] = targets[oldId]; delete targets[oldId]; }
-			$("#channels .ch-bridge").each(function() {
+			$("#channels .ch-bridge, #scenes .sc-bridge").each(function() {
 				if ($(this).val() === oldId) $(this).html(bridgeOptions(newId)).val(newId);
 			});
 		}
@@ -662,6 +829,14 @@ $(function() {
 	});
 	$("#channels").on("input change", ".ch-id, .ch-name, .ch-type", updateTestChannels);
 	$("#wakeups").on("input change", ".wk-id, .wk-name", updateTestChannels);
+	$("#scenes").on("input change", ".sc-id, .sc-name", updateTestChannels);
+	$("#scenes").on("change", ".sc-bridge, .sc-group", function() {
+		var row = $(this).closest("tr");
+		var sc = { bridge: row.find(".sc-bridge").val(), group: $(this).hasClass("sc-group") ? row.find(".sc-group").val() : "" };
+		sc.map = defaultSceneMap(sc.bridge, sc.group);
+		row.find(".sc-group-cell").html(groupSelect(sc));
+		row.find(".sc-map-cell").html(sceneMapField(sc));
+	});
 	$("#wakeups").on("input change", ".wk-r, .wk-g, .wk-b", function() {
 		var row = $(this).closest("tr");
 		row.find(".wk-swatch").css("background", wakeSwatch(row.find(".wk-r").val(), row.find(".wk-g").val(), row.find(".wk-b").val()));

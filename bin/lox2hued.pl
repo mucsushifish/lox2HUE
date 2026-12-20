@@ -6,7 +6,8 @@
 # raw value of a virtual output there, e.g. via UDP to the MQTT Gateway:
 #   lox2hue/1 37042011
 # <topic>/alloff with a value other than 0 switches all lights off.
-# Wake-up channels (light alarm) are handled by Lox2Hue::Wakeup.
+# Wake-up channels (light alarm) are handled by Lox2Hue::Wakeup, scene
+# channels of rooms and zones by Lox2Hue::Scenes.
 # The daemon converts the value and sends it to the bridge (see Lox2Hue::*).
 # Several bridges: one controller and driver per bridge, each channel names
 # its bridge (see Lox2Hue::Bridges, Lox2Hue::MultiController).
@@ -24,6 +25,7 @@ use Lox2Hue::Controller;
 use Lox2Hue::MultiController;
 use Lox2Hue::Bridges qw(bridge_list bridge_key channel_bridge);
 use Lox2Hue::Wakeup;
+use Lox2Hue::Scenes;
 use Lox2Hue::Driver::HueV1;
 use Lox2Hue::Driver::HueV2;
 
@@ -65,6 +67,7 @@ $SIG{TERM} = $SIG{INT} = sub { $running = 0; };
 my ($cfg, $cfg_mtime) = load_config();
 my $controller = build_controller($cfg);
 my $wakeup = build_wakeup($cfg, $controller);
+my $scenes = build_scenes($cfg, $controller);
 my $topic = $cfg->{mqtt}{topic} || 'lox2hue';
 
 my $mqtt = LoxBerry::IO::mqtt_connect();
@@ -97,6 +100,7 @@ while ($running) {
 			($cfg, $cfg_mtime) = load_config();
 			$controller = build_controller($cfg, $controller);
 			$wakeup = build_wakeup($cfg, $controller, $wakeup);
+			$scenes = build_scenes($cfg, $controller);
 			my $new_topic = $cfg->{mqtt}{topic} || 'lox2hue';
 			if ($new_topic ne $topic) {
 				$mqtt->unsubscribe("$topic/+");
@@ -126,6 +130,8 @@ sub on_message {
 				$wakeup->stop_all;
 				$controller->all_off;
 			}
+		} elsif ($scenes->value($channel, $payload)) {
+			# scene channel, done
 		} elsif (!$wakeup->value($channel, $payload)) {
 			$wakeup->channel_used($channel);
 			$controller->value($channel, $payload);
@@ -247,4 +253,19 @@ sub build_wakeup {
 	);
 	LOGINF(scalar(grep { $_->{enabled} } @list) . ' wake-up channel(s) active') if @list;
 	return $w;
+}
+
+sub build_scenes {
+	my ($c, $ctl) = @_;
+	my $first = (bridge_list($c))[0]{id};
+	my @list;
+	for my $s (@{ $c->{scenes} || [] }) {
+		my %copy = %$s;
+		$copy{enabled} = is_enabled($copy{enabled}) ? 1 : 0;
+		$copy{bridge}  = channel_bridge(\%copy, $first);
+		push @list, \%copy;
+	}
+	my $sc = Lox2Hue::Scenes->new(controller => $ctl, log => \&logmsg, scenes => \@list);
+	LOGINF(scalar($sc->ids) . ' scene channel(s) active') if @list;
+	return $sc;
 }

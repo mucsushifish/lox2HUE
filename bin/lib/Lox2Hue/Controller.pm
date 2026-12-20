@@ -206,6 +206,37 @@ sub all_off {
 	return;
 }
 
+# Scene of a room or zone (Lox2Hue::Scenes). The scene sets the lamps, so
+# their last Loxone command must not be repeated by a burst or the watch.
+sub scene {
+	my ($self, $group, $scene) = @_;
+	$self->_log(6, "Group $group: scene $scene");
+	my $ok = $self->{driver}->recall_scene($group, $scene);
+	$self->_forget_group($group, 1) if $ok;
+	return $ok;
+}
+
+sub group_off {
+	my ($self, $group) = @_;
+	$self->_log(6, "Group $group: off");
+	my $ok = $self->{driver}->set_group($group, { on => 0 });
+	$self->_forget_group($group, 0) if $ok;
+	return $ok;
+}
+
+sub _forget_group {
+	my ($self, $group, $on) = @_;
+	my @keys = ("group:$group", map { "light:$_" } $self->{driver}->can('group_lights') ? $self->{driver}->group_lights($group) : ());
+	for my $slot (map { $self->{slots}{$_} } grep { $self->{slots}{$_} } @keys) {
+		$slot->{on}       = $on;
+		$slot->{cmd}      = undef;
+		$slot->{burst}    = undef;
+		$slot->{last_off} = undef;
+		$slot->{was_down} = 0;
+	}
+	return;
+}
+
 sub tick {
 	my ($self) = @_;
 	my $drv = $self->{driver};

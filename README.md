@@ -67,6 +67,14 @@ Alle Lampen schaltet der Kanal `alloff` mit einem Wert ungleich 0 aus.
 Anbindung an den Wecker-Baustein in Loxone (Ausgang A). Buzzertime auf gewünschte Leuchtdauer einstellen (Achtung: in Sekunden umrechnen), mit Befehlsausgang für MQTT verbinden (z. B. erster Wecker-Kanal w1: Befehl bei ein: lox2hue/w1 <v>).
 
 
+## Szenen
+
+Szenen-Kanäle rufen Hue-Szenen eines Raums oder einer Zone auf. Ein Szenen-Kanal gehört zu einem Raum bzw. einer Zone, in seiner Tabellenzeile bekommt jede Szene dieses Raums eine Nummer von 1 bis 99. Loxone schickt die Nummer an `lox2hue/<Kanal>`, das Plugin ruft die zugehörige Szene auf (API v2: `recall` mit `active`, API v1: `scene` in der Gruppen-Aktion). 0 schaltet den Raum bzw. die Zone aus, negative Werte werden ignoriert, Nummern ohne Szene landen als Warnung im Log.
+
+Passend dazu ist der Ausgang M (aktuelle Stimmung) der Lichtsteuerung in Loxone: Er liefert die Nummer der aktiven Stimmung, 0 bei Aus und negative Werte für benutzerdefinierte oder gemischte Stimmungen. Vergibt man in lox2HUE die Nummern der Loxone-Stimmungen, folgt der Hue-Raum der Lichtsteuerung. Virtueller Ausgang wie bei den Lampen, z. B. `lox2hue/s1 <v>`.
+
+Mit „Lampen einlesen“ lädt die Seite auch die Szenen, „Kanäle für alle Räume mit Szenen“ legt je Raum bzw. Zone mit Szenen einen Kanal an und nummeriert die Szenen alphabetisch. Nach einem Szenenaufruf vergisst das Plugin den letzten Loxone-Befehl der Lampen dieses Raums, damit Salve und Überwachung die Szene nicht mit alten Werten überschreiben.
+
 ## Aufbau
 
     bin/lox2hued.pl                    Daemon: MQTT-Eingang, Hauptschleife
@@ -75,6 +83,7 @@ Anbindung an den Wecker-Baustein in Loxone (Ausgang A). Buzzertime auf gewünsch
     bin/lib/Lox2Hue/MultiController.pm ein Controller je Bridge, Verteilung der Kanäle
     bin/lib/Lox2Hue/Bridges.pm         Bridge-Liste aus der Konfiguration (auch altes Format)
     bin/lib/Lox2Hue/Wakeup.pm          Lichtwecker
+    bin/lib/Lox2Hue/Scenes.pm          Szenen-Kanäle
     bin/lib/Lox2Hue/Driver/HueV2.pm    Treiber Hue API v2 (+ EventStream.pm)
     bin/lib/Lox2Hue/Driver/HueV1.pm    Treiber Hue API v1
     webfrontend/htmlauth/index.cgi     Weboberfläche und AJAX
