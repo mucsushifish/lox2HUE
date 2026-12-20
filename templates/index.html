@@ -40,6 +40,13 @@
 		<input class="lb-input" type="text" id="mqtt_topic" placeholder="lox2hue">
 	</div>
 </div>
+<div class="lb-form-row">
+	<label class="lb-form-label" for="publish_state"><TMPL_VAR MAIN.LBL_PUBLISH_STATE></label>
+	<div class="lb-form-field">
+		<label class="lb-toggle"><input type="checkbox" id="publish_state"><span class="lb-toggle-slider"></span></label>
+	</div>
+</div>
+<div class="lb-form-help hint"><TMPL_VAR MAIN.HELP_PUBLISH_STATE></div>
 <div class="lb-callout">
 	<span class="lb-callout-title"><TMPL_VAR MAIN.LOXONE_TITLE></span>
 	<p><TMPL_VAR MAIN.LOXONE_UDP></p>
@@ -200,6 +207,30 @@
 
 </form>
 
+<!-- ============================================================ STATE -->
+<details class="lb-collapsible" id="state-box">
+	<summary><TMPL_VAR MAIN.H_STATE></summary>
+	<div class="lb-collapsible-content">
+		<p><TMPL_VAR MAIN.STATE_INTRO></p>
+		<p>
+			<button type="button" class="lb-btn lb-btn-sm lb-btn-icon" onclick="loadState();"><i class="pi pi-refresh"></i> <TMPL_VAR MAIN.BTN_REFRESH></button>
+			<span id="state-status"></span>
+		</p>
+		<div class="lb-table-scroll">
+		<table class="lb-table" id="state">
+			<thead>
+				<tr>
+					<th><TMPL_VAR MAIN.COL_TOPIC></th>
+					<th><TMPL_VAR MAIN.LBL_VALUE></th>
+					<th><TMPL_VAR MAIN.COL_LOXONE_NAME></th>
+				</tr>
+			</thead>
+			<tbody></tbody>
+		</table>
+		</div>
+	</div>
+</details>
+
 <!-- ============================================================ TEST -->
 <details class="lb-collapsible">
 	<summary><TMPL_VAR MAIN.H_TEST></summary>
@@ -241,6 +272,8 @@ var i18n = {
 	sceneMissing: "<TMPL_VAR MAIN.JS_SCENE_MISSING>",
 	scenesNotLoaded: "<TMPL_VAR MAIN.JS_SCENES_NOT_LOADED>",
 	sent:         "<TMPL_VAR MAIN.JS_SENT>",
+	stateEmpty:   "<TMPL_VAR MAIN.JS_STATE_EMPTY>",
+	stateCount:   "<TMPL_VAR MAIN.JS_STATE_COUNT>",
 	noChannel:    "<TMPL_VAR MAIN.JS_NO_CHANNEL>",
 	remove:       "<TMPL_VAR MAIN.BTN_REMOVE>",
 	pair:         "<TMPL_VAR MAIN.BTN_PAIR>",
@@ -676,6 +709,7 @@ function loadConfig() {
 		var t = cfg.timing || {};
 		renderBridges(cfg.bridges || []);
 		$("#mqtt_topic").val((cfg.mqtt || {}).topic || "lox2hue");
+		$("#publish_state").prop("checked", (cfg.mqtt || {}).publish_state !== "0");
 		["transition_ms", "dimmer_min", "dimmer_max", "burst_ms", "watch_step_ms", "watch_settle_ms", "watch_max_fixes", "off_repeat_ms"].forEach(function(k) {
 			$("#" + k).val(t[k]);
 		});
@@ -725,7 +759,7 @@ function loadTargets(quiet) {
 function collect() {
 	var cfg = {
 		bridges: readBridges(),
-		mqtt: { topic: $("#mqtt_topic").val().trim() || "lox2hue" },
+		mqtt: { topic: $("#mqtt_topic").val().trim() || "lox2hue", publish_state: $("#publish_state").is(":checked") ? "1" : "0" },
 		timing: {},
 		channels: readChannels(),
 		wakeups:  readWakeups(),
@@ -794,6 +828,21 @@ function pairBridge(btn) {
 	});
 }
 
+// Values the service published, with the name the MQTT Gateway uses in Loxone
+function loadState() {
+	$.getJSON("index.cgi?ajax=state", function(res) {
+		var rows = [];
+		Object.keys(res.bridges || {}).sort().forEach(function(bid) {
+			var v = res.bridges[bid];
+			Object.keys(v).sort().forEach(function(t) { rows.push([t, v[t]]); });
+		});
+		$("#state tbody").html(rows.map(function(r) {
+			return '<tr><td><code>' + esc(r[0]) + '</code></td><td>' + esc(r[1]) + '</td><td><code>' + esc(r[0].replace(/[\/%]/g, "_")) + '</code></td></tr>';
+		}).join(""));
+		status("state-status", rows.length ? i18n.stateCount.replace("%d", rows.length) : i18n.stateEmpty, !rows.length);
+	}).fail(function(xhr) { status("state-status", i18n.error + " " + xhr.status, true); });
+}
+
 function testChannel() {
 	$.ajax({
 		url: "index.cgi?ajax=test", type: "POST", contentType: "application/json", dataType: "json",
@@ -841,6 +890,7 @@ $(function() {
 		var row = $(this).closest("tr");
 		row.find(".wk-swatch").css("background", wakeSwatch(row.find(".wk-r").val(), row.find(".wk-g").val(), row.find(".wk-b").val()));
 	});
+	$("#state-box").on("toggle", function() { if (this.open) loadState(); });
 	loadConfig();
 });
 </script>

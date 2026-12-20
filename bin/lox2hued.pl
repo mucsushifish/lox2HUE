@@ -8,6 +8,8 @@
 # <topic>/alloff with a value other than 0 switches all lights off.
 # Wake-up channels (light alarm) are handled by Lox2Hue::Wakeup, scene
 # channels of rooms and zones by Lox2Hue::Scenes.
+# What the bridges report (lamps, rooms, sensors, buttons) is published to
+# <topic>/state/<bridge>/... by Lox2Hue::State (API v2 only).
 # The daemon converts the value and sends it to the bridge (see Lox2Hue::*).
 # Several bridges: one controller and driver per bridge, each channel names
 # its bridge (see Lox2Hue::Bridges, Lox2Hue::MultiController).
@@ -26,10 +28,16 @@ use Lox2Hue::MultiController;
 use Lox2Hue::Bridges qw(bridge_list bridge_key channel_bridge);
 use Lox2Hue::Wakeup;
 use Lox2Hue::Scenes;
+use Lox2Hue::State;
+use JSON;
 use Lox2Hue::Driver::HueV1;
 use Lox2Hue::Driver::HueV2;
 
 my $cfgfile = "$lbpconfigdir/lox2hue.json";
+# Read by the MQTT Gateway of LoxBerry: topics it forwards to the Miniserver
+my $subsfile = "$lbpconfigdir/mqtt_subscriptions.cfg";
+# Overview of the published values for the web page (RAM disk)
+my $statefile = '/dev/shm/lox2hue_state.json';
 my $running = 1;
 
 # One log session per day: each session is a new entry in LoxBerry's log
@@ -78,6 +86,8 @@ if (!$mqtt) {
 }
 $mqtt->subscribe("$topic/+", \&on_message);
 LOGOK("Subscribed to $topic/+");
+my %states = build_states($cfg, $controller);
+my $last_state_file = 0;
 
 my $last_cfg_check = 0;
 my $last_log_check = time();
@@ -88,6 +98,11 @@ while ($running) {
 
 	eval { $wakeup->tick; 1 }     or LOGERR("Wake-up: $@");
 	eval { $controller->tick; 1 } or LOGERR("Controller: $@");
+	for my $bid (sort keys %states) {
+		my $ctl = $controller->controller($bid) or next;
+		eval { $states{$bid}->sync($ctl->{driver}); 1 } or LOGERR("State of bridge $bid: $@");
+	}
+	write_state_file() if time() - $last_state_file >= 5;
 
 	# Reload when the web UI saved a new configuration
 	if (time() - $last_cfg_check >= 2) {
@@ -108,6 +123,7 @@ while ($running) {
 				$mqtt->subscribe("$topic/+", \&on_message);
 				LOGOK("Subscribed to $topic/+");
 			}
+			%states = build_states($cfg, $controller);
 		}
 	}
 }
@@ -268,4 +284,59 @@ sub build_scenes {
 	my $sc = Lox2Hue::Scenes->new(controller => $ctl, log => \&logmsg, scenes => \@list);
 	LOGINF(scalar($sc->ids) . ' scene channel(s) active') if @list;
 	return $sc;
+}
+
+# One Lox2Hue::State per bridge with API v2, when publishing is enabled
+# (default). Also tells the MQTT Gateway to forward <topic>/state/#.
+sub build_states {
+	my ($c, $ctl) = @_;
+	my $enabled = !defined $c->{mqtt}{publish_state} || is_enabled($c->{mqtt}{publish_state});
+	write_subscriptions($enabled ? "$topic/state/#\n" : '');
+	unlink $statefile if !$enabled;
+	return () if !$enabled;
+	my %st;
+	for my $bid ($ctl->bridge_ids) {
+		my $drv = $ctl->controller($bid)->{driver};
+		next if !$drv->can('take_events');
+		$st{$bid} = Lox2Hue::State->new(
+			prefix  => "$topic/state/$bid",
+			log     => sub { logmsg($_[0], "[Bridge $bid] $_[1]") },
+			publish => sub {
+				my ($t, $v, $retain) = @_;
+				LOGDEB("MQTT out $t = $v");
+				$retain ? $mqtt->retain($t, $v) : $mqtt->publish($t, $v);
+			},
+		);
+	}
+	LOGINF('Publishing bridge states to ' . "$topic/state/<bridge>/..." . ' for ' . scalar(keys %st) . ' bridge(s)') if %st;
+	return %st;
+}
+
+sub write_subscriptions {
+	my ($content) = @_;
+	my $old = -e $subsfile ? LoxBerry::System::read_file($subsfile) // '' : undef;
+	return if defined $old && $old eq $content;
+	if (open(my $fh, '>', $subsfile)) {
+		print $fh $content;
+		close $fh;
+		LOGINF("MQTT Gateway subscription file written: " . ($content eq '' ? 'empty' : $content =~ s/\n//r));
+	} else {
+		LOGWARN("Cannot write $subsfile: $!");
+	}
+	return;
+}
+
+sub write_state_file {
+	$last_state_file = time();
+	my $changed = 0;
+	$changed ||= $_->take_changed for values %states;
+	return if !$changed || !%states;
+	my %all = map { $_ => $states{$_}->published } keys %states;
+	my $tmp = "$statefile.tmp";
+	if (open(my $fh, '>', $tmp)) {
+		print $fh JSON->new->canonical->encode({ time => time(), bridges => \%all });
+		close $fh;
+		rename $tmp, $statefile;
+	}
+	return;
 }

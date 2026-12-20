@@ -40,13 +40,18 @@ sub new {
 		changed => {},   # v1 numbers with new state since the last changed()
 		mapped  => 0,
 		next_map_try => 0,
+		# raw events for Lox2Hue::State, only kept once take_events() was called
+		collect => 0,
+		events_in => [],
+		resync  => 1,
 	}, $class;
 	$self->{events} = Lox2Hue::Driver::HueV2::EventStream->new(
 		host     => $args{host},
 		key      => $args{user},
 		log      => $self->{log},
 		on_event => sub { $self->_event(@_) },
-		on_connect => sub { $self->{mapped} = 0; },
+		# after a (re)connect, events may have been missed: re-read everything
+		on_connect => sub { $self->{mapped} = 0; $self->{resync} = 1; },
 	) if !$args{no_events};
 	return $self;
 }
@@ -143,6 +148,19 @@ sub _update_state {
 
 sub _event {
 	my ($self, $ev) = @_;
+	if ($self->{collect}) {
+		if (($ev->{type} // '') eq 'update') {
+			push @{ $self->{events_in} }, @{ $ev->{data} || [] };
+			# a stalled consumer must not fill the memory
+			if (@{ $self->{events_in} } > 5000) {
+				$self->{events_in} = [];
+				$self->{resync} = 1;
+			}
+		} else {
+			# resources added or deleted
+			$self->{resync} = 1;
+		}
+	}
 	return if ($ev->{type} // '') ne 'update';
 	for my $r (@{ $ev->{data} || [] }) {
 		my $type = $r->{type} // '';
@@ -343,6 +361,27 @@ sub group_lights {
 		}
 	}
 	return ();
+}
+
+# For Lox2Hue::State: (resync, partial resources from update events since the
+# last call). resync is true at the start, after a reconnect of the event
+# stream and after resources were added or deleted; the caller should then
+# read everything with all_resources().
+sub take_events {
+	my ($self) = @_;
+	$self->{collect} = 1;
+	my @ev = @{ $self->{events_in} };
+	$self->{events_in} = [];
+	my $resync = $self->{resync};
+	$self->{resync} = 0;
+	return ($resync, @ev);
+}
+
+# Every resource of the bridge, or undef
+sub all_resources {
+	my ($self) = @_;
+	my $res = $self->_request('GET', 'resource') or return undef;
+	return $res->{data} || [];
 }
 
 1;

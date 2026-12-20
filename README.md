@@ -75,6 +75,21 @@ Passend dazu ist der Ausgang M (aktuelle Stimmung) der Lichtsteuerung in Loxone:
 
 Mit „Lampen einlesen“ lädt die Seite auch die Szenen, „Kanäle für alle Räume mit Szenen“ legt je Raum bzw. Zone mit Szenen einen Kanal an und nummeriert die Szenen alphabetisch. Nach einem Szenenaufruf vergisst das Plugin den letzten Loxone-Befehl der Lampen dieses Raums, damit Salve und Überwachung die Szene nicht mit alten Werten überschreiben.
 
+## Rückmeldungen nach MQTT
+
+Mit API v2 veröffentlicht der Dienst, was die Bridge meldet, je Wert ein Topic unter `<topic>/state/<bridge>/` (abschaltbar unter Loxone-Anbindung, Standard ist an):
+
+    lox2hue/state/1/light/<lampe>/on | bri | kelvin | x | y | online
+    lox2hue/state/1/group/<raum oder zone>/on | bri          (all = alle Lampen der Bridge)
+    lox2hue/state/1/sensor/<gerät>/motion | temperature | lux | contact | tamper |
+                                   battery | battery_state | online | button<n> | rotary
+
+Die Namen stammen aus der Hue-App, klein geschrieben, Umlaute ausgeschrieben, andere Zeichen als `_`; gleiche Namen bekommen `_2`, `_3`. Zustände werden retained und nur bei Änderung gesendet, beim Start und nach jeder Unterbrechung des Event-Streams liest der Dienst alles neu. Taster und Drehregler senden einen Impuls: Ereigniscode (1 gedrückt, 2 gehalten, 3 kurz losgelassen, 4 lang losgelassen, 5 Doppelklick, 6 lang gedrückt) bzw. Schritte mit Vorzeichen, nach 0,3 Sekunden 0. `battery_state`: 0 normal, 1 schwach, 2 kritisch.
+
+Der Dienst schreibt `mqtt_subscriptions.cfg` mit `<topic>/state/#` in seinen Konfigurationsordner. Das MQTT-Gateway von LoxBerry liest diese Datei und schickt geänderte Werte an den Miniserver, dort heißt der virtuelle Eingang wie das Topic mit `_` statt `/` (z. B. `lox2hue_state_1_sensor_flur_motion`). Die Seite zeigt unter „Rückmeldungen (MQTT)“ alle zuletzt veröffentlichten Werte mit diesem Namen.
+
+Hinweis: Die Lichtsteuerung von Loxone hat keinen Eingang für einen Ist-Zustand. Änderungen aus der Hue-App erscheinen deshalb nicht im Baustein, sondern nur in diesen eigenen Eingängen. Benennt man ein Gerät in der Hue-App um, kommen die Werte unter dem neuen Namen; die alten retained Topics bleiben im Broker stehen.
+
 ## Aufbau
 
     bin/lox2hued.pl                    Daemon: MQTT-Eingang, Hauptschleife
@@ -84,6 +99,7 @@ Mit „Lampen einlesen“ lädt die Seite auch die Szenen, „Kanäle für alle 
     bin/lib/Lox2Hue/Bridges.pm         Bridge-Liste aus der Konfiguration (auch altes Format)
     bin/lib/Lox2Hue/Wakeup.pm          Lichtwecker
     bin/lib/Lox2Hue/Scenes.pm          Szenen-Kanäle
+    bin/lib/Lox2Hue/State.pm           Rückmeldungen nach MQTT
     bin/lib/Lox2Hue/Driver/HueV2.pm    Treiber Hue API v2 (+ EventStream.pm)
     bin/lib/Lox2Hue/Driver/HueV1.pm    Treiber Hue API v1
     webfrontend/htmlauth/index.cgi     Weboberfläche und AJAX

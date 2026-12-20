@@ -84,4 +84,16 @@ is_deeply($v2g, {
 	7 => { name => 'Schranklicht', kind => 'zone', lights => 1 },
 }, 'v2 groups: lamps counted via devices (rooms) and lights (zones), sensors and empty rooms ignored');
 
+# raw events for Lox2Hue::State: kept only once someone takes them
+my $e = Lox2Hue::Driver::HueV2->new(host => 'x', user => 'k', no_events => 1);
+$e->_event({ type => 'update', data => [ { id => 'M', type => 'motion' } ] });
+my ($rs, @got) = $e->take_events;
+ok($rs && !@got, 'first take: resync, earlier events not kept');
+$e->_event({ type => 'update', data => [ { id => 'M', type => 'motion' }, { id => 'B', type => 'button' } ] });
+($rs, @got) = $e->take_events;
+is_deeply([ $rs, map { $_->{id} } @got ], [ 0, 'M', 'B' ], 'update events handed over');
+$e->_event({ type => 'add', data => [ { id => 'N', type => 'light' } ] });
+($rs) = $e->take_events;
+ok($rs, 'added resource -> resync');
+
 done_testing();
