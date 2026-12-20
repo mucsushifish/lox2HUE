@@ -289,4 +289,60 @@ sub groups_from_v2 {
 	return \%out;
 }
 
+# Scenes of the rooms and zones: { group v1 number => [ { id => uuid, name } ] },
+# sorted by name. Scenes of other groups (entertainment) are left out.
+sub list_scenes {
+	my ($self) = @_;
+	my $scenes = $self->_request('GET', 'resource/scene') or return {};
+	my $rooms  = $self->_request('GET', 'resource/room') or return {};
+	my $zones  = $self->_request('GET', 'resource/zone') or return {};
+	return scenes_from_v2($scenes->{data}, $rooms->{data}, $zones->{data});
+}
+
+sub scenes_from_v2 {
+	my ($scenes, $rooms, $zones) = @_;
+	my %num;
+	for my $g (@{ $rooms || [] }, @{ $zones || [] }) {
+		my ($n) = ($g->{id_v1} // '') =~ m{^/groups/(\d+)$} or next;
+		$num{ $g->{id} } = $n;
+	}
+	my %out;
+	for my $s (@{ $scenes || [] }) {
+		my $n = $num{ $s->{group}{rid} // '' } // next;
+		push @{ $out{$n} }, { id => $s->{id}, name => $s->{metadata}{name} // $s->{id} };
+	}
+	@$_ = sort { lc $a->{name} cmp lc $b->{name} || $a->{id} cmp $b->{id} } @$_ for values %out;
+	return \%out;
+}
+
+# Activates a scene; the group is only needed by the v1 driver
+sub recall_scene {
+	my ($self, $group, $scene) = @_;
+	my $res = $self->_request('PUT', "resource/scene/$scene", { recall => { action => 'active' } });
+	$self->_log(7, "PUT scene $scene (group $group)" . ($res ? ' -> ok' : ' -> error'));
+	return $res ? 1 : 0;
+}
+
+# v1 numbers of the lamps in a room or zone (rooms list devices, zones lights)
+sub group_lights {
+	my ($self, $group) = @_;
+	$self->_ensure_mapped or return ();
+	for my $kind (qw(room zone)) {
+		my $res = $self->_request('GET', "resource/$kind") or next;
+		for my $g (@{ $res->{data} || [] }) {
+			next if ($g->{id_v1} // '') ne "/groups/$group";
+			my %lights_of;
+			push @{ $lights_of{ $self->{device}{$_} } }, $_ for keys %{ $self->{device} };
+			my %n;
+			for my $c (@{ $g->{children} || [] }) {
+				my $rid = $c->{rid} // '';
+				my @l = ($c->{rtype} // '') eq 'device' ? @{ $lights_of{$rid} || [] } : ($rid);
+				defined $self->{v1_of}{$_} and $n{ $self->{v1_of}{$_} } = 1 for @l;
+			}
+			return sort { $a <=> $b } keys %n;
+		}
+	}
+	return ();
+}
+
 1;

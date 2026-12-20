@@ -8,7 +8,7 @@
 #         index.cgi?ajax=save       POST configuration (JSON body)
 #         index.cgi?ajax=pair       POST create a bridge user (link button)
 #         index.cgi?ajax=lights     GET  lights known to a bridge (&bridge=<id>)
-#         index.cgi?ajax=targets    GET  lights, rooms and zones of a bridge (&bridge=<id>)
+#         index.cgi?ajax=targets    GET  lights, rooms, zones and scenes of a bridge (&bridge=<id>)
 #         index.cgi?ajax=test       POST send a value to a channel via MQTT
 
 use strict;
@@ -147,7 +147,7 @@ sub ajax {
 			? Lox2Hue::Driver::HueV1->new(host => $b->{host}, user => $b->{user}, https => is_enabled($b->{https}))
 			: Lox2Hue::Driver::HueV2->new(host => $b->{host}, user => $b->{user}, no_events => 1);
 		return reply({ lights => $drv->list_lights }) if $action eq 'lights';
-		return reply({ lights => $drv->list_lights, groups => $drv->list_groups });
+		return reply({ lights => $drv->list_lights, groups => $drv->list_groups, scenes => $drv->list_scenes });
 	}
 
 	if ($action eq 'test') {
@@ -278,5 +278,37 @@ sub validate {
 		};
 	}
 	$out{wakeups} = \@wakeups;
+
+	my (@scenes, %sseen);
+	for my $sc (@{ $in->{scenes} || [] }) {
+		my $id = $sc->{id} // '';
+		return (undef, "invalid scene channel id '$id'") if $id !~ /^[A-Za-z0-9_\-]+$/ || $id eq 'alloff';
+		return (undef, "scene channel $id: id is already used by a channel or light alarm") if $seen{$id} || $wseen{$id};
+		return (undef, "duplicate scene channel id '$id'") if $sseen{$id}++;
+		my $bid = channel_bridge($sc, $bridges[0]{id});
+		return (undef, "scene channel $id: bridge '$bid' does not exist") if !$bseen{$bid};
+		my $group = $sc->{group} // '';
+		return (undef, "scene channel $id: invalid room/zone") if $group !~ /^\d+$/;
+		my %map;
+		my $in_map = ref $sc->{map} eq 'HASH' ? $sc->{map} : {};
+		for my $n (keys %$in_map) {
+			my $scene = $in_map->{$n} // '';
+			next if $scene eq '';
+			return (undef, "scene channel $id: scene numbers must be 1-99") if $n !~ /^\d+$/ || $n < 1 || $n > 99;
+			return (undef, "scene channel $id: invalid scene id") if $scene !~ /^[A-Za-z0-9\-]{1,64}$/;
+			$map{ $n + 0 } = $scene;
+		}
+		my $name = $sc->{name} // '';
+		$name =~ s/[<>"&\x00-\x1f]//g;
+		push @scenes, {
+			id      => $id,
+			name    => substr($name, 0, 40),
+			enabled => is_enabled($sc->{enabled}) ? '1' : '0',
+			bridge  => $bid,
+			group   => "$group",
+			map     => \%map,
+		};
+	}
+	$out{scenes} = \@scenes;
 	return (\%out, undef);
 }
