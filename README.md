@@ -77,12 +77,29 @@ Mit „Lampen einlesen“ lädt die Seite auch die Szenen, „Kanäle für alle 
 
 ## Rückmeldungen nach MQTT
 
-Mit API v2 veröffentlicht der Dienst, was die Bridge meldet, je Wert ein Topic unter `<topic>/state/<bridge>/` (abschaltbar unter Loxone-Anbindung, Standard ist an):
+Mit API v2 veröffentlicht der Dienst, was die Bridge meldet, je Wert ein Topic unter `<topic>/state/<bridge>/` (abschaltbar unter Loxone-Anbindung, Standard ist an). In der Tabelle fehlt dieses Präfix:
 
-    lox2hue/state/1/light/<lampe>/on | bri | kelvin | x | y | online
-    lox2hue/state/1/group/<raum oder zone>/on | bri          (all = alle Lampen der Bridge)
-    lox2hue/state/1/sensor/<gerät>/motion | temperature | lux | contact | tamper |
-                                   battery | battery_state | online | button<n> | rotary
+| Topic | Bedeutung | Werte |
+|---|---|---|
+| `light/<name>/on` | Lampe an | 0 / 1 |
+| `light/<name>/bri` | Helligkeit | 0–100 % |
+| `light/<name>/kelvin` | Farbtemperatur | ca. 2000–6500 K, 0 = Farbe statt Weiß |
+| `light/<name>/x`, `light/<name>/y` | Farbort (CIE xy) | 0–1 |
+| `light/<name>/online` | Lampe für die Bridge erreichbar | 0 / 1 |
+| `group/<name>/on` | Raum/Zone an, wie die Bridge es meldet | 0 / 1 |
+| `group/<name>/bri` | Helligkeit des Raums, wie die Bridge sie meldet | 0–100 % |
+| `sensor/<name>/motion` | Bewegung | 0 / 1 |
+| `sensor/<name>/temperature` | Temperatur | °C, eine Nachkommastelle |
+| `sensor/<name>/lux` | Helligkeit | Lux |
+| `sensor/<name>/contact` | Kontakt (Tür/Fenster) | 1 geschlossen, 0 offen |
+| `sensor/<name>/tamper` | Sabotage | 1 manipuliert, 0 normal |
+| `sensor/<name>/battery` | Batteriestand | 0–100 % |
+| `sensor/<name>/battery_state` | Batteriezustand | 0 normal, 1 schwach, 2 kritisch |
+| `sensor/<name>/online` | Gerät für die Bridge erreichbar | 0 / 1 |
+| `sensor/<name>/button<n>` | Taste n des Geräts (Impuls, nach 0,3 s wieder 0) | 1 gedrückt, 2 gehalten, 3 kurz losgelassen, 4 lang losgelassen, 5 Doppelklick, 6 lang gedrückt |
+| `sensor/<name>/rotary` | Drehregler (Impuls, nach 0,3 s wieder 0) | Schritte, + im Uhrzeigersinn, − dagegen |
+
+`<name>` ist bei `light` der Lampenname, bei `group` der Raum oder die Zone (`all` = alle Lampen der Bridge), bei `sensor` der Gerätename aus der Hue-App. Beispiel: `lox2hue/state/1/sensor/flur/motion`.
 
 Die Namen stammen aus der Hue-App, klein geschrieben, Umlaute ausgeschrieben, andere Zeichen als `_`; gleiche Namen bekommen `_2`, `_3`. Zustände werden retained und nur bei Änderung gesendet, beim Start und nach jeder Unterbrechung des Event-Streams liest der Dienst alles neu. Taster und Drehregler senden einen Impuls: Ereigniscode (1 gedrückt, 2 gehalten, 3 kurz losgelassen, 4 lang losgelassen, 5 Doppelklick, 6 lang gedrückt) bzw. Schritte mit Vorzeichen, nach 0,3 Sekunden 0. `battery_state`: 0 normal, 1 schwach, 2 kritisch.
 
