@@ -212,6 +212,34 @@
 	<summary><TMPL_VAR MAIN.H_STATE></summary>
 	<div class="lb-collapsible-content">
 		<p><TMPL_VAR MAIN.STATE_INTRO></p>
+		<h3><TMPL_VAR MAIN.H_STATE_REF></h3>
+		<div class="lb-table-scroll">
+		<table class="lb-table">
+			<thead><tr><th>Topic</th><th><TMPL_VAR MAIN.COL_MEANING></th><th><TMPL_VAR MAIN.LBL_VALUE></th></tr></thead>
+			<tbody>
+				<tr><td><code>light/&lt;name&gt;/on</code></td><td><TMPL_VAR MAIN.REF_1></td><td><TMPL_VAR MAIN.REF_1_V></td></tr>
+				<tr><td><code>light/&lt;name&gt;/bri</code></td><td><TMPL_VAR MAIN.REF_2></td><td><TMPL_VAR MAIN.REF_2_V></td></tr>
+				<tr><td><code>light/&lt;name&gt;/kelvin</code></td><td><TMPL_VAR MAIN.REF_3></td><td><TMPL_VAR MAIN.REF_3_V></td></tr>
+				<tr><td><code>light/&lt;name&gt;/x, y</code></td><td><TMPL_VAR MAIN.REF_4></td><td><TMPL_VAR MAIN.REF_4_V></td></tr>
+				<tr><td><code>light/&lt;name&gt;/online</code></td><td><TMPL_VAR MAIN.REF_5></td><td><TMPL_VAR MAIN.REF_5_V></td></tr>
+				<tr><td><code>group/&lt;name&gt;/on</code></td><td><TMPL_VAR MAIN.REF_6></td><td><TMPL_VAR MAIN.REF_6_V></td></tr>
+				<tr><td><code>group/&lt;name&gt;/bri</code></td><td><TMPL_VAR MAIN.REF_7></td><td><TMPL_VAR MAIN.REF_7_V></td></tr>
+				<tr><td><code>sensor/&lt;name&gt;/motion</code></td><td><TMPL_VAR MAIN.REF_8></td><td><TMPL_VAR MAIN.REF_8_V></td></tr>
+				<tr><td><code>sensor/&lt;name&gt;/temperature</code></td><td><TMPL_VAR MAIN.REF_9></td><td><TMPL_VAR MAIN.REF_9_V></td></tr>
+				<tr><td><code>sensor/&lt;name&gt;/lux</code></td><td><TMPL_VAR MAIN.REF_10></td><td><TMPL_VAR MAIN.REF_10_V></td></tr>
+				<tr><td><code>sensor/&lt;name&gt;/contact</code></td><td><TMPL_VAR MAIN.REF_11></td><td><TMPL_VAR MAIN.REF_11_V></td></tr>
+				<tr><td><code>sensor/&lt;name&gt;/tamper</code></td><td><TMPL_VAR MAIN.REF_12></td><td><TMPL_VAR MAIN.REF_12_V></td></tr>
+				<tr><td><code>sensor/&lt;name&gt;/battery</code></td><td><TMPL_VAR MAIN.REF_13></td><td><TMPL_VAR MAIN.REF_13_V></td></tr>
+				<tr><td><code>sensor/&lt;name&gt;/battery_state</code></td><td><TMPL_VAR MAIN.REF_14></td><td><TMPL_VAR MAIN.REF_14_V></td></tr>
+				<tr><td><code>sensor/&lt;name&gt;/online</code></td><td><TMPL_VAR MAIN.REF_15></td><td><TMPL_VAR MAIN.REF_15_V></td></tr>
+				<tr><td><code>sensor/&lt;name&gt;/button&lt;n&gt;</code></td><td><TMPL_VAR MAIN.REF_16></td><td><TMPL_VAR MAIN.REF_16_V></td></tr>
+				<tr><td><code>sensor/&lt;name&gt;/rotary</code></td><td><TMPL_VAR MAIN.REF_17></td><td><TMPL_VAR MAIN.REF_17_V></td></tr>
+			</tbody>
+		</table>
+		</div>
+		<p><TMPL_VAR MAIN.STATE_REF_NOTE></p>
+		<h3><TMPL_VAR MAIN.H_STATE_VALUES></h3>
+		<p><TMPL_VAR MAIN.STATE_VALUES_NOTE></p>
 		<p>
 			<button type="button" class="lb-btn lb-btn-sm lb-btn-icon" onclick="loadState();"><i class="pi pi-refresh"></i> <TMPL_VAR MAIN.BTN_REFRESH></button>
 			<span id="state-status"></span>
