@@ -10,6 +10,7 @@
 #         index.cgi?ajax=lights     GET  lights known to a bridge (&bridge=<id>)
 #         index.cgi?ajax=targets    GET  lights, rooms, zones and scenes of a bridge (&bridge=<id>)
 #         index.cgi?ajax=test       POST send a value to a channel via MQTT
+#         index.cgi?ajax=state      GET  values the service published to <topic>/state/...
 
 use strict;
 use warnings;
@@ -150,6 +151,12 @@ sub ajax {
 		return reply({ lights => $drv->list_lights, groups => $drv->list_groups, scenes => $drv->list_scenes });
 	}
 
+	if ($action eq 'state') {
+		my $file = '/dev/shm/lox2hue_state.json';
+		my $data = -e $file ? eval { decode_json(LoxBerry::System::read_file($file)) } : undef;
+		return reply($data || { bridges => {} });
+	}
+
 	if ($action eq 'test') {
 		my $in = post_json() || {};
 		my $topic = read_config()->{mqtt}{topic} || 'lox2hue';
@@ -196,7 +203,7 @@ sub validate {
 
 	my $topic = $in->{mqtt}{topic} // 'lox2hue';
 	return (undef, 'invalid MQTT topic') if $topic !~ m{^[A-Za-z0-9_\-/]+$} || $topic =~ m{^/|/$};
-	$out{mqtt} = { topic => $topic };
+	$out{mqtt} = { topic => $topic, publish_state => (!defined $in->{mqtt}{publish_state} || is_enabled($in->{mqtt}{publish_state})) ? '1' : '0' };
 
 	my $t = $in->{timing} || {};
 	my %timing;
