@@ -247,6 +247,8 @@ sub build_controller {
 			options  => \%opts,
 			slots    => $prev ? $prev->{slots} : undef,
 			channels => $channels_of{$bid} || [],
+			# a scene or room off from Loxone takes over from a running light alarm
+			on_group => sub { $wakeup->channel_used($_) for @_ },
 		);
 		$ctl->{bridge_key} = $key;
 		$log->(6, scalar($ctl->channel_ids) . ' channel(s) active') if $multi;
