@@ -1,0 +1,27 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    # The tests run in a Debian container, not on the Ubuntu runner itself.
+    # LoxBerry 4 is based on DietPi with Debian Trixie.
+    container: debian:trixie
+    steps:
+      - name: Install dependencies
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates \
+            perl libjson-perl libio-socket-ssl-perl
+
+      - uses: actions/checkout@v4
+
+      - name: Perl tests
+        run: prove -v t/
