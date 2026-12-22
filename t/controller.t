@@ -141,4 +141,12 @@ is(scalar $ed->take, 1, 'confirmation after 1 s');
 for (1 .. 50) { $t += 100; $ec->tick }
 is(scalar $ed->take, 1, 'second confirmation, then quiet');
 
+# needs_fix: hue wraps around, 65535 and 0 are both red
+my $red = { on => 1, bri => 254, hue => 65400, sat => 254 };
+my %hs  = (reachable => 1, on => 1, bri => 254, colormode => 'hs', sat => 254);
+ok(!Lox2Hue::Controller::needs_fix($red, { %hs, hue => 100 }),   'hue 100 is close to 65400 (across red)');
+ok(!Lox2Hue::Controller::needs_fix($red, { %hs, hue => 65000 }), 'hue 65000 is close to 65400');
+ok( Lox2Hue::Controller::needs_fix($red, { %hs, hue => 2000 }),  'hue 2000 is too far from 65400');
+ok( Lox2Hue::Controller::needs_fix({ %$red, hue => 30000 }, { %hs, hue => 0 }), 'hue 0 is far from 30000');
+
 done_testing();
