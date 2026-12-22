@@ -10,6 +10,7 @@ use JSON;
 use Lox2Hue::Controller;
 use Lox2Hue::MultiController;
 use Lox2Hue::Scenes;
+use Lox2Hue::Wakeup;
 use Lox2Hue::Driver::HueV1;
 use Lox2Hue::Driver::HueV2;
 
@@ -121,5 +122,60 @@ is_deeply($req[0], [ 'PUT', 'resource/scene/S1', { recall => { action => 'active
 is_deeply([ $d->group_lights(1) ], [ 3, 5 ], 'v2 room lamps via devices, device with two lights');
 is_deeply([ $d->group_lights(7) ], [ 4 ], 'v2 zone lamps');
 is_deeply([ $d->group_lights(9) ], [], 'v2 unknown group');
+
+# A scene or room off from Loxone takes over from a running light alarm on a
+# lamp of that room, as a value on the lamp channel itself does
+{
+	my $tw = 0;
+	my $wdrv = FakeDriver->new;
+	my $wakeup;
+	my $wctl = Lox2Hue::Controller->new(
+		driver   => $wdrv,
+		now      => sub { $tw },
+		options  => { enable_burst => 0, enable_watch => 0 },
+		channels => [
+			{ id => '3', type => 'brightness', target_id => 3 },
+			{ id => '5', type => 'brightness', target_id => 5 },
+		],
+		on_group => sub { $wakeup->channel_used($_) for @_ },
+	);
+	my $wmulti = Lox2Hue::MultiController->new(controllers => [ [ '1', $wctl ] ]);
+	$wakeup = Lox2Hue::Wakeup->new(controller => $wmulti, now => sub { $tw },
+		wakeups => [
+			{ id => 'w3', channel => '3', ramp_min => 10, enabled => 1 },
+			{ id => 'w5', channel => '5', ramp_min => 10, enabled => 1 },
+		]);
+	my $wsc = Lox2Hue::Scenes->new(controller => $wmulti,
+		scenes => [ { id => 's1', bridge => '1', group => 1, enabled => 1, map => { 2 => 'S-RELAX' } } ]);
+	my $lamp_on = sub { my $n = shift; grep { $_->[0] eq 'light' && $_->[1] == $n && $_->[2]{on} } @_ };
+
+	$wakeup->value('w3', 1);
+	$wakeup->value('w5', 1);
+	$tw = 300_000;
+	$wakeup->tick;
+	$wdrv->take;
+	$wsc->value('s1', 0);
+	is_deeply([ $wdrv->take ], [ [ 'group', 1, { on => 0 } ] ], 'room 1 off during the light alarm');
+	is_deeply([ sort keys %{ $wakeup->running } ], ['w5'], 'room off stops the alarm of lamp 3 in room 1, not of lamp 5');
+	$tw += 5000;
+	$wakeup->tick;
+	my @sent = $wdrv->take;
+	ok(!$lamp_on->(3, @sent), 'lamp 3 stays off');
+	ok($lamp_on->(5, @sent), 'alarm of lamp 5 outside the room goes on');
+
+	$wakeup->value('w3', 0);
+	is_deeply([ grep { $_->[1] == 3 } $wdrv->take ], [], 'alarm end after the room off sends nothing to lamp 3');
+
+	$wakeup->value('w3', 1);
+	$tw += 300_000;
+	$wakeup->tick;
+	$wdrv->take;
+	$wsc->value('s1', 2);
+	is_deeply([ $wdrv->take ], [ [ 'scene', 1, 'S-RELAX' ] ], 'scene recalled during the light alarm');
+	ok(!$wakeup->running->{w3}, 'scene stops the alarm of lamp 3');
+	$tw += 5000;
+	$wakeup->tick;
+	ok(!$lamp_on->(3, $wdrv->take), 'the alarm does not override the scene');
+}
 
 done_testing;

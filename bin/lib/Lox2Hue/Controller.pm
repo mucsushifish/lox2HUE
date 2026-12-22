@@ -38,6 +38,9 @@ sub new {
 	my $self = bless {
 		driver => $args{driver},
 		log    => $args{log} || sub {},
+		# called with the ids of the channels whose lamps a scene or a room
+		# off has just set, e.g. to stop a light alarm on them
+		on_group => $args{on_group} || sub {},
 		now    => $args{now} || sub { int(Time::HiRes::time() * 1000) },
 		opts   => { %DEFAULTS, %{ $args{options} || {} } },
 		channels   => {},
@@ -234,6 +237,9 @@ sub _forget_group {
 		$slot->{last_off} = undef;
 		$slot->{was_down} = 0;
 	}
+	my %in_group = map { $_ => 1 } @keys;
+	my @channels = grep { $in_group{ $self->{channels}{$_}{slot} } } @{ $self->{order} };
+	$self->{on_group}->(@channels) if @channels;
 	return;
 }
 
