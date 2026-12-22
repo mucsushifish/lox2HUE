@@ -96,4 +96,56 @@ $e->_event({ type => 'add', data => [ { id => 'N', type => 'light' } ] });
 ($rs) = $e->take_events;
 ok($rs, 'added resource -> resync');
 
+# v2 tables: an event-stream reconnect right after a re-read does not drop commands,
+# unknown groups and added resources make the driver read the tables again
+{
+	my $t = 100;
+	my (@get, @put);
+	my $m = Lox2Hue::Driver::HueV2->new(host => 'x', user => 'k', no_events => 1, now => sub { $t });
+	my %answer = (
+		'resource/light'               => { data => [ { id => 'L3', id_v1 => '/lights/3', owner => { rid => 'D3' } } ] },
+		'resource/grouped_light'       => { data => [ { id => 'G1', id_v1 => '/groups/1' } ] },
+		'resource/zigbee_connectivity' => { data => [] },
+	);
+	my $up = 1;
+	no warnings 'redefine';
+	local *Lox2Hue::Driver::HueV2::_request = sub {
+		my (undef, $method, $path) = @_;
+		return undef if !$up;
+		if ($method eq 'GET') { push @get, $path; return $answer{$path} }
+		push @put, $path;
+		return { data => [] };
+	};
+	ok($m->set_light(3, { on => 1 }), 'first command reads the tables and is sent');
+	$m->{mapped} = 0;    # what on_connect does after a reconnect of the event stream
+	$t = 103;
+	ok($m->set_light(3, { on => 0 }), 'command 3 s later is still sent');
+	ok($m->set_group(1, { on => 0 }), 'group command 3 s later is still sent');
+	is(scalar @put, 3, 'three PUTs');
+	is(scalar @get, 3, 'tables read only once within 10 s');
+	$t = 111;
+	ok($m->set_light(3, { on => 1 }), 'after 10 s the tables are read again');
+	is(scalar @get, 6, 'second read');
+
+	ok(!$m->set_group(7, { on => 0 }), 'unknown group 7');
+	ok(!$m->{mapped}, 'unknown group -> tables are read again');
+	$m->{mapped} = 1;
+	$m->_event({ type => 'add', data => [ { id => 'G7', type => 'grouped_light', id_v1 => '/groups/7' } ] });
+	ok(!$m->{mapped}, 'added resource -> tables are read again');
+	$m->{mapped} = 1;
+	$m->_event({ type => 'update', data => [ { id => 'G9', type => 'grouped_light', on => { on => JSON::true } } ] });
+	ok(!$m->{mapped}, 'update of an unknown grouped_light -> tables are read again');
+	$m->{mapped} = 1;
+	$m->_event({ type => 'update', data => [ { id => 'G1', type => 'grouped_light', on => { on => JSON::true } } ] });
+	ok($m->{mapped}, 'update of a known grouped_light keeps the tables');
+
+	$up = 0;
+	$m->{mapped} = 0;
+	$t = 130;
+	ok(!$m->set_light(3, { on => 1 }), 'unreachable bridge: command rejected');
+	$t = 131;
+	ok(!$m->set_light(3, { on => 1 }), 'within 10 s after a failed read: rejected at once');
+	is(scalar @put, 4, 'no PUT to an unreachable bridge');
+}
+
 done_testing();

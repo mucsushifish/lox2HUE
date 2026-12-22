@@ -39,6 +39,7 @@ sub new {
 		state   => {},   # light uuid -> { on, bri, xy, ct, colormode }
 		changed => {},   # v1 numbers with new state since the last changed()
 		mapped  => 0,
+		map_ok  => 0,   # the last re-read of the tables succeeded
 		next_map_try => 0,
 		# raw events for Lox2Hue::State, only kept once take_events() was called
 		collect => 0,
@@ -116,10 +117,15 @@ sub refresh {
 sub _ensure_mapped {
 	my ($self) = @_;
 	return 1 if $self->{mapped};
-	# do not hammer an unreachable bridge
-	return 0 if $self->{now}->() < $self->{next_map_try};
+	# Re-read the tables at most every 10 s, so neither an unreachable bridge nor a
+	# channel with a deleted lamp is hammered. In between, keep working with the
+	# tables of the last successful read: an event-stream reconnect right after a
+	# re-read must not drop commands for 10 s. Only after a failed read are
+	# commands rejected at once.
+	return $self->{map_ok} if $self->{now}->() < $self->{next_map_try};
 	$self->{next_map_try} = $self->{now}->() + 10;
-	return $self->refresh;
+	$self->{map_ok} = $self->refresh ? 1 : 0;
+	return $self->{map_ok};
 }
 
 # Lamp state from a GET answer or an event (events only carry changed fields)
@@ -161,7 +167,11 @@ sub _event {
 			$self->{resync} = 1;
 		}
 	}
-	return if ($ev->{type} // '') ne 'update';
+	if (($ev->{type} // '') ne 'update') {
+		# a lamp, room or zone added or deleted in the Hue app: read the tables again
+		$self->{mapped} = 0;
+		return;
+	}
 	for my $r (@{ $ev->{data} || [] }) {
 		my $type = $r->{type} // '';
 		if ($type eq 'light' && $self->{state}{ $r->{id} }) {
@@ -177,8 +187,8 @@ sub _event {
 				$self->_log(7, "light $n: $r->{status}");
 			}
 		} elsif ($type eq 'light' || $type eq 'grouped_light') {
-			# unknown resource, e.g. a lamp added after start
-			$self->{mapped} = 0 if $type eq 'light';
+			# unknown resource, e.g. a lamp, room or zone added after start
+			$self->{mapped} = 0 if $type eq 'light' || !grep { $_ eq $r->{id} } values %{ $self->{groups} };
 		}
 	}
 	return;
@@ -241,6 +251,7 @@ sub set_group {
 	my $uuid = $self->{groups}{$id};
 	if (!$uuid) {
 		$self->_log(4, "Group $id is unknown to the bridge");
+		$self->{mapped} = 0;
 		return 0;
 	}
 	return $self->_put('grouped_light', $uuid, $cmd, "group $id");
