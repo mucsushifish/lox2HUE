@@ -48,6 +48,7 @@ my @all = (
 	{ id => 'G0', type => 'grouped_light', owner => { rid => 'BH', rtype => 'bridge_home' }, on => { on => $F } },
 	{ id => 'XX', type => 'entertainment', owner => { rid => 'D9' } },
 );
+my $all_json = JSON->new->encode(\@all);    # the tests below change @all
 $st->load(\@all);
 my $p = 'lox2hue/state/1';
 is_deeply(take(), {
@@ -121,6 +122,34 @@ $s2->sync($d);
 is_deeply(take(), { 'x/light/stehlampe/on' => 0 }, 'events published via sync');
 ok($s2->take_changed, 'overview marked changed');
 ok(!$s2->take_changed, 'changed flag reset');
+
+# the bridge connects its event stream right after the first read and asks for
+# another one; until that is allowed, events of known resources still count
+@out = ();
+$d->{all} = JSON->new->decode($all_json);
+$s2 = Lox2Hue::State->new(prefix => 'x', now => sub { $t }, publish => sub { push @out, [@_] });
+$t = 20000; $s2->sync($d);
+@out = ();
+$d->{resync} = 1; $d->{reads} = 0;
+$t = 20100; $s2->sync($d);
+is($d->{reads}, 0, 'reconnected event stream: next read has to wait');
+$d->{ev} = [ { id => 'B1', type => 'button', button => { button_report => { event => 'initial_press' } } },
+	{ id => 'M2', type => 'motion', motion => { motion_report => { motion => $T } } } ];
+$s2->sync($d);
+is_deeply(take(), { 'x/sensor/schalter_kueche/button1' => 1, 'x/sensor/flur_sensor/motion' => 1 }, 'button and motion published while waiting');
+$t = 30000; $s2->sync($d);
+is($d->{reads}, 1, 'read again after 10 s');
+
+# broker away: everything known is published again, once
+my %before = %{ $s2->published };
+@out = ();
+$s2->republish;
+ok(!grep({ !$_->[2] } @out), 'republish: only retained states, no button events');
+my $again = take();
+is(scalar(keys %$again), scalar(grep { !/button|rotary/ } keys %before), 'republish: all states');
+is_deeply([ grep { $again->{$_} ne $before{$_} } keys %$again ], [], 'republish: current values');
+$s2->load($d->{all});
+is_deeply(take(), {}, 'republish: afterwards only changes again');
 
 is(Lox2Hue::State::slug('Bad – Spiegel Ü'), 'bad_spiegel_ue', 'slug');
 done_testing;
