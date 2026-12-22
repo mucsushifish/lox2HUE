@@ -370,7 +370,7 @@ sub needs_fix {
 	return 1 if defined $cmd->{bri} && defined $st->{bri} && abs($st->{bri} - $cmd->{bri}) > 6;
 	if (defined $cmd->{hue}) {
 		return 1 if defined $st->{colormode} && $st->{colormode} ne 'hs';
-		return 1 if defined $st->{hue} && abs($st->{hue} - $cmd->{hue}) > 1000;
+		return 1 if defined $st->{hue} && _hue_distance($st->{hue}, $cmd->{hue}) > 1000;
 		return 1 if defined $st->{sat} && defined $cmd->{sat} && abs($st->{sat} - $cmd->{sat}) > 10;
 	} elsif ($cmd->{xy}) {
 		return 1 if defined $st->{colormode} && $st->{colormode} ne 'xy';
@@ -379,6 +379,13 @@ sub needs_fix {
 		return 1 if defined $st->{ct} && abs($st->{ct} - $cmd->{ct}) > 5;
 	}
 	return 0;
+}
+
+# Hue is an angle (0 and 65535 are both red), so measure the shorter way round
+sub _hue_distance {
+	my ($x, $y) = @_;
+	my $d = abs($x - $y) % 65536;
+	return $d > 32768 ? 65536 - $d : $d;
 }
 
 1;
