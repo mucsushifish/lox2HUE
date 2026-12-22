@@ -11,7 +11,8 @@ package Lox2Hue::State;
 # in lower case, with umlauts written out and other characters replaced by "_";
 # equal names get "_2", "_3", ... in the order of their resource ids.
 #
-# States are published retained and only when they change. Button and rotary
+# States are published retained and only when they change, and all of them again
+# after the connection to the broker was lost (republish). Button and rotary
 # events are pulses: the event code (or the signed rotary steps) followed by 0
 # after reset_ms, not retained.
 #   button codes: 1 initial_press, 2 repeat, 3 short_release, 4 long_release,
@@ -52,6 +53,7 @@ sub new {
 		res      => {},    # id -> resource (merged from events)
 		names    => {},    # "kind:id" -> topic name
 		last     => {},    # topic -> last published value
+		stale    => {},    # topic -> 1: publish again even if unchanged
 		resets   => {},    # topic -> time (ms) to publish 0
 		loaded   => 0,
 		next_try => 0,
@@ -67,6 +69,9 @@ sub sync {
 	return if !$drv->can('take_events');
 	my ($resync, @ev) = $drv->take_events;
 	$self->{loaded} = 0 if $resync;
+	# Also while waiting for the next read (every 10 s at most): without this, the
+	# first seconds after the start would miss button presses and motion.
+	$self->update(\@ev) if @ev && !$resync && %{ $self->{res} };
 	if (!$self->{loaded}) {
 		my $now = $self->{now}->();
 		if ($now >= $self->{next_try}) {
@@ -74,8 +79,6 @@ sub sync {
 			my $all = $drv->all_resources;
 			$self->load($all) if $all;
 		}
-	} elsif (@ev) {
-		$self->update(\@ev);
 	}
 	$self->tick;
 	return;
@@ -126,6 +129,15 @@ sub update {
 	return;
 }
 
+# The broker was away: what was published meanwhile is lost, and it may have
+# dropped its retained values. Publishes all known states again.
+sub republish {
+	my ($self) = @_;
+	$self->{stale} = { map { $_ => 1 } keys %{ $self->{last} } };
+	$self->_publish_state($_) for sort { $a->{id} cmp $b->{id} } values %{ $self->{res} };
+	return;
+}
+
 # Publishes the 0 after button and rotary pulses
 sub tick {
 	my ($self) = @_;
@@ -154,6 +166,7 @@ sub _send {
 	my ($self, $topic, $value, $retain) = @_;
 	$self->{publish}->($topic, $value, $retain);
 	$self->{last}{$topic} = $value;
+	delete $self->{stale}{$topic};
 	$self->{changed} = 1;
 	return;
 }
@@ -303,7 +316,7 @@ sub _publish_state {
 	for my $base ($self->_bases($r)) {
 		for my $f (@f) {
 			my $t = "$base/$f->[0]";
-			next if defined $self->{last}{$t} && $self->{last}{$t} eq $f->[1];
+			next if defined $self->{last}{$t} && $self->{last}{$t} eq $f->[1] && !$self->{stale}{$t};
 			$self->_send($t, $f->[1], 1);
 		}
 	}

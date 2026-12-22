@@ -88,6 +88,7 @@ $mqtt->subscribe("$topic/+", \&on_message);
 LOGOK("Subscribed to $topic/+");
 my %states = build_states($cfg, $controller);
 my $last_state_file = 0;
+my $republish_at = 0;
 
 my $last_cfg_check = 0;
 my $last_log_check = time();
@@ -95,6 +96,15 @@ while ($running) {
 	my $connected = eval { $mqtt->tick(0.05) };
 	LOGERR("MQTT: $@") if $@;
 	sleep(0.05) if !$connected;
+	# Net::MQTT::Simple silently drops what is published without a connection, so
+	# send all states again when the broker has been back for a moment.
+	if (!$connected) {
+		$republish_at = time() + 2;
+	} elsif ($republish_at && time() >= $republish_at) {
+		$republish_at = 0;
+		LOGINF('MQTT broker connected again, publishing all states') if %states;
+		eval { $_->republish; 1 } or LOGERR("State: $@") for values %states;
+	}
 
 	eval { $wakeup->tick; 1 }     or LOGERR("Wake-up: $@");
 	eval { $controller->tick; 1 } or LOGERR("Controller: $@");
