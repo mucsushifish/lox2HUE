@@ -60,6 +60,19 @@ sub value {
 	return $ctl->value($id, $value);
 }
 
+# See Lox2Hue::Controller
+sub channel_target {
+	my ($self, $id) = @_;
+	my $ctl = $self->{by_channel}{$id} or return undef;
+	return $ctl->channel_target($id);
+}
+
+sub is_off {
+	my ($self, $id, $value) = @_;
+	my $ctl = $self->{by_channel}{$id} or return undef;
+	return $ctl->is_off($id, $value);
+}
+
 # alloff switches every bridge off; one failing bridge must not stop the others
 sub all_off {
 	my ($self) = @_;

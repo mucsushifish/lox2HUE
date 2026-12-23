@@ -102,6 +102,12 @@ is($c->value('x', 100), undef, 'disabled channel ignored');
 is($c->value('nope', 100), undef, 'unknown channel ignored');
 is($c->value('1', 'abc'), undef, 'non-numeric value ignored');
 
+# is_off and channel_target for Lox2Hue::Queue
+is_deeply([ map { $c->is_off('2', $_) } 0, 1, 50 ], [ 1, 0, 0 ], 'is_off: dimmer');
+is_deeply([ map { $c->is_off('1', $_) } 0, 100, 200002700, 200502700 ], [ 1, 0, 1, 0 ], 'is_off: RGB and Lumitech with 0 %');
+is_deeply([ map { scalar $c->is_off(@$_) } [ '1', 'abc' ], [ '1', undef ], [ 'x', 0 ], [ 'nope', 0 ] ], [ (undef) x 4 ], 'is_off: invalid value or channel');
+is_deeply([ map { scalar $c->channel_target($_) } qw(1 6 g x) ], [ 'light:3', 'light:3', 'group:1', undef ], 'channel_target');
+
 # all off resets the state, so a later burst does not switch lamps on again
 $c->value('2', 100);
 $c->all_off;

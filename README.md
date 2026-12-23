@@ -12,6 +12,8 @@ Zusätzlich gibt es Kanäle für eine Lichtwecker-Funktion. Hiermit wird die HUE
 
 Die Bridge wird über eine Treiberschicht angesprochen. Standard ist die Hue API v2 (HTTPS) mit Event-Stream: Zustandsänderungen und die Erreichbarkeit der Lampen kommen sofort von der Bridge, statt dass das Plugin sie abfragt. Für die runde Bridge der ersten Generation gibt es einen Treiber für die API v1. Weitere Treiber, etwa für Zigbee2MQTT, können später ergänzt werden.
 
+Beim Überblenden sendet Loxone oft schneller, als eine Bridge Befehle annimmt. Wartet für einen Kanal schon ein Wert, wird er durch den neueren ersetzt, damit die Lampen nicht nachlaufen. Das betrifft nur Zwischenwerte von Lampen- und Gruppen-Kanälen. Ein AUS vor dem nächsten Einschalten, Szenen, Lichtwecker und `alloff` werden immer ausgeführt.
+
 ## Mehrere Bridges
 
 Im Abschnitt Hue-Bridges lassen sich mehrere Bridges anlegen, jede mit eigener ID, Schnittstelle, Adresse und eigenem API-Benutzer. Jeder Kanal gehört zu genau einer Bridge (Spalte Bridge), die Lampen- und Gruppennummern gelten für diese Bridge. Kanal-IDs sind über alle Bridges eindeutig, Loxone sendet also wie bisher an `<topic>/<kanal>`. `alloff` schaltet die Lampen aller Bridges aus.
@@ -114,6 +116,7 @@ Hinweis: Die Lichtsteuerung von Loxone hat keinen Eingang für einen Ist-Zustand
     bin/lib/Lox2Hue/Controller.pm      Salve, Überwachung, Zustand je Lampe
     bin/lib/Lox2Hue/MultiController.pm ein Controller je Bridge, Verteilung der Kanäle
     bin/lib/Lox2Hue/Bridges.pm         Bridge-Liste aus der Konfiguration (auch altes Format)
+    bin/lib/Lox2Hue/Queue.pm           Warteschlange, überspringt veraltete Werte
     bin/lib/Lox2Hue/Wakeup.pm          Lichtwecker
     bin/lib/Lox2Hue/Scenes.pm          Szenen-Kanäle
     bin/lib/Lox2Hue/State.pm           Rückmeldungen nach MQTT
