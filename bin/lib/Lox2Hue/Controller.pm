@@ -113,15 +113,11 @@ sub value {
 		$self->_log(4, "Unknown or disabled channel '$id'");
 		return;
 	}
-	if (!defined $value || $value !~ /^\s*-?\d+(?:\.\d+)?\s*$/) {
+	if (!_is_number($value)) {
 		$self->_log(4, "Channel $id: value is not a number");
 		return;
 	}
-	my %copts = (%{ $self->{opts} }, sim_min => $ch->{sim_min} // 154, sim_max => $ch->{sim_max} // 500);
-	my $type = $ch->{type};
-	# drivers without hue/sat (Hue v2) get xy colours
-	$type = 'rgb_xy' if $type eq 'rgb_hs' && $self->{driver}->can('color_space') && $self->{driver}->color_space eq 'xy';
-	my $cmd = convert($type, $value + 0, \%copts);
+	my $cmd = $self->_command($ch, $value);
 	if (!$cmd) {
 		$self->_log(4, "Channel $id: unknown type '$ch->{type}'");
 		return;
@@ -195,6 +191,33 @@ sub _send_fast {
 	return if !$slot->{cmd};
 	$self->_send($slot, { %{ $slot->{cmd} }, transition_ms => 0 });
 	return;
+}
+
+# "light:<number>" or "group:<number>" of an active channel, else undef
+sub channel_target {
+	my ($self, $id) = @_;
+	return $self->{channels}{$id} ? $self->{channels}{$id}{slot} : undef;
+}
+
+# Does this value switch the channel off? undef for invalid values and channels
+sub is_off {
+	my ($self, $id, $value) = @_;
+	my $ch = $self->{channels}{$id} or return undef;
+	return undef if !_is_number($value);
+	my $cmd = $self->_command($ch, $value) or return undef;
+	return $cmd->{on} ? 0 : 1;
+}
+
+sub _is_number { return defined $_[0] && $_[0] =~ /^\s*-?\d+(?:\.\d+)?\s*$/; }
+
+# Loxone value -> lamp command, undef for an unknown type
+sub _command {
+	my ($self, $ch, $value) = @_;
+	my %copts = (%{ $self->{opts} }, sim_min => $ch->{sim_min} // 154, sim_max => $ch->{sim_max} // 500);
+	my $type = $ch->{type};
+	# drivers without hue/sat (Hue v2) get xy colours
+	$type = 'rgb_xy' if $type eq 'rgb_hs' && $self->{driver}->can('color_space') && $self->{driver}->color_space eq 'xy';
+	return convert($type, $value + 0, \%copts);
 }
 
 sub all_off {

@@ -11,6 +11,7 @@
 # What the bridges report (lamps, rooms, sensors, buttons) is published to
 # <topic>/state/<bridge>/... by Lox2Hue::State (API v2 only).
 # The daemon converts the value and sends it to the bridge (see Lox2Hue::*).
+# Values wait in Lox2Hue::Queue, which skips outdated ones while a bridge is busy.
 # Several bridges: one controller and driver per bridge, each channel names
 # its bridge (see Lox2Hue::Bridges, Lox2Hue::MultiController).
 
@@ -26,6 +27,7 @@ use LoxBerry::JSON;
 use Lox2Hue::Controller;
 use Lox2Hue::MultiController;
 use Lox2Hue::Bridges qw(bridge_list bridge_key channel_bridge);
+use Lox2Hue::Queue;
 use Lox2Hue::Wakeup;
 use Lox2Hue::Scenes;
 use Lox2Hue::State;
@@ -91,8 +93,17 @@ my $last_state_file = 0;
 
 my $last_cfg_check = 0;
 my $last_log_check = time();
+my $queue = Lox2Hue::Queue->new(
+	# scene channels and light alarms come first, as in handle_value()
+	target => sub { $scenes->has($_[0]) || $wakeup->has($_[0]) ? undef : $controller->channel_target($_[0]) },
+	is_off => sub { $controller->is_off(@_) },
+	log    => \&logmsg,
+);
 while ($running) {
-	my $connected = eval { $mqtt->tick(0.05) };
+	# One value per round: sending takes a while, and meanwhile newer values may
+	# have arrived, which tick() then adds to the queue
+	handle_value($queue->next) if $queue->waiting;
+	my $connected = eval { $mqtt->tick($queue->waiting ? 0 : 0.05) };
 	LOGERR("MQTT: $@") if $@;
 	sleep(0.05) if !$connected;
 
@@ -140,6 +151,12 @@ sub on_message {
 	$payload = '' if !defined $payload;
 	$payload =~ s/^\s+|\s+$//g;
 	LOGDEB("MQTT $t = $payload");
+	$queue->add($channel, $payload);
+	return;
+}
+
+sub handle_value {
+	my ($channel, $payload) = @_;
 	eval {
 		if ($channel eq 'alloff') {
 			if ($payload ne '' && $payload != 0) {
