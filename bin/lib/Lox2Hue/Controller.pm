@@ -8,6 +8,7 @@ package Lox2Hue::Controller;
 #     time and corrected when the bridge reports a different state
 #   - repeated OFF values are not sent again within off_repeat_ms
 #   - channels with the same light share one state slot (last command wins)
+#   - a value for a group channel also counts as the last command of its lamps
 #
 # Times are in milliseconds. The daemon calls value() for every input and
 # tick() regularly; now() can be replaced for tests.
@@ -48,6 +49,8 @@ sub new {
 		# lamp states of a previous controller survive a config reload
 		slots      => $args{slots} || {},
 		last_watch => 0,
+		# group number -> { time, lamps }, see _lamps_of()
+		group_lamps => {},
 		watch_pos  => 0,
 	}, $class;
 	$self->set_channels($args{channels} || []);
@@ -105,6 +108,18 @@ sub channel_type {
 	return $self->{channels}{$id} ? $self->{channels}{$id}{type} : undef;
 }
 
+# Active channels whose lamps a value for channel $id sets: the channel itself,
+# others with the same lamp or group and, for a group, those of its lamps
+sub affected_channels {
+	my ($self, $id) = @_;
+	my $ch = $self->{channels}{$id} or return ();
+	my %slots = ($ch->{slot} => 1);
+	if ($ch->{target} eq 'group') {
+		$slots{"light:$_"} = 1 for $self->_lamps_of($ch->{target_id});
+	}
+	return grep { $slots{ $self->{channels}{$_}{slot} } } @{ $self->{order} };
+}
+
 # Input from Loxone for a channel
 sub value {
 	my ($self, $id, $value) = @_;
@@ -127,7 +142,8 @@ sub value {
 		return;
 	}
 	$self->_log(6, "Channel $id value $value -> $ch->{slot}");
-	$self->_send_smart($self->{slots}{ $ch->{slot} }, $cmd);
+	my $ok = $self->_send_smart($self->{slots}{ $ch->{slot} }, $cmd);
+	$self->_group_was_set($ch->{target_id}, $cmd) if $ok && $ch->{target} eq 'group';
 	return $cmd;
 }
 
@@ -145,8 +161,7 @@ sub _send_smart {
 	my $now = $self->{now}->();
 
 	if ($slot->{target} eq 'group' || $slot->{powermode} eq 'normal') {
-		$self->_send($slot, $cmd);
-		return;
+		return $self->_send($slot, $cmd);
 	}
 
 	if (!$cmd->{on}) {
@@ -240,6 +255,55 @@ sub _forget_group {
 	my %in_group = map { $_ => 1 } @keys;
 	my @channels = grep { $in_group{ $self->{channels}{$_}{slot} } } @{ $self->{order} };
 	$self->{on_group}->(@channels) if @channels;
+	return;
+}
+
+# Lamps of a group that have a channel of their own may need an update after a
+# group command. Asking the bridge takes one or two requests, but Loxone sends
+# several values per second while fading, so the answer is kept for a minute.
+use constant GROUP_LAMPS_MS => 60000;
+
+sub _lamps_of {
+	my ($self, $group) = @_;
+	return () if !$self->{driver}->can('group_lights');
+	return () if !grep { $_->{target} eq 'light' } values %{ $self->{slots} };
+	my $now   = $self->{now}->();
+	my $known = $self->{group_lamps}{$group};
+	if (!$known || $now - $known->{time} >= GROUP_LAMPS_MS) {
+		my @lamps = $self->{driver}->group_lights($group);
+		# no answer: the previous list is better than none
+		@lamps = @{ $known->{lamps} } if !@lamps && $known;
+		$known = $self->{group_lamps}{$group} = { time => $now, lamps => \@lamps };
+	}
+	return @{ $known->{lamps} };
+}
+
+# A group channel has just set all lamps of a room or zone. Without this, burst
+# and watch would repeat the previous command of a lamp, e.g. switch it on
+# again after the room was switched off.
+sub _group_was_set {
+	my ($self, $group, $cmd) = @_;
+	my $now = $self->{now}->();
+	for my $id ($self->_lamps_of($group)) {
+		my $slot = $self->{slots}{"light:$id"} or next;
+		if (!$cmd->{on}) {
+			$slot->{on}       = 0;
+			$slot->{cmd}      = undef;
+			$slot->{burst}    = undef;
+			$slot->{last_off} = $now;
+			next;
+		}
+		$slot->{last_off} = undef;
+		# off for its own channel: the next command there is still an off -> on
+		next if !$slot->{on};
+		# brightness or on/off for the group leaves the colour of the lamp alone
+		my %own = %{ $slot->{cmd} || {} };
+		delete @own{qw(hue sat xy ct)} if grep { defined $cmd->{$_} } qw(hue xy ct);
+		$slot->{cmd}       = { %own, %$cmd };
+		$slot->{fixes}     = 0;
+		$slot->{last_send} = $now;
+		$self->_start_burst($slot, $now) if $slot->{burst};
+	}
 	return;
 }
 
