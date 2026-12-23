@@ -149,7 +149,10 @@ sub on_message {
 		} elsif ($scenes->value($channel, $payload)) {
 			# scene channel, done
 		} elsif (!$wakeup->value($channel, $payload)) {
-			$wakeup->channel_used($channel);
+			# also an alarm on another channel of the lamp or on a lamp of the group
+			if (%{ $wakeup->running }) {
+				$wakeup->channel_used($_) for $controller->affected_channels($channel);
+			}
 			$controller->value($channel, $payload);
 		}
 		1;

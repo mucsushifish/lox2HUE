@@ -50,6 +50,13 @@ sub channel_type {
 	return $ctl->channel_type($id);
 }
 
+# See Lox2Hue::Controller
+sub affected_channels {
+	my ($self, $id) = @_;
+	my $ctl = $self->{by_channel}{$id} or return ();
+	return $ctl->affected_channels($id);
+}
+
 sub value {
 	my ($self, $id, $value) = @_;
 	my $ctl = $self->{by_channel}{$id};

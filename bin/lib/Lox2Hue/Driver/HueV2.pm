@@ -352,10 +352,12 @@ sub recall_scene {
 	return $res ? 1 : 0;
 }
 
-# v1 numbers of the lamps in a room or zone (rooms list devices, zones lights)
+# v1 numbers of the lamps in a room or zone (rooms list devices, zones lights),
+# all lamps for group 0
 sub group_lights {
 	my ($self, $group) = @_;
 	$self->_ensure_mapped or return ();
+	return sort { $a <=> $b } keys %{ $self->{lights} } if $group eq '0';
 	for my $kind (qw(room zone)) {
 		my $res = $self->_request('GET', "resource/$kind") or next;
 		for my $g (@{ $res->{data} || [] }) {
