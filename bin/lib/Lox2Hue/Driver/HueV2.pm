@@ -16,6 +16,7 @@ use strict;
 use warnings;
 use HTTP::Tiny;
 use JSON;
+use Time::HiRes ();
 use Lox2Hue::Driver::HueV2::EventStream;
 
 sub new {
@@ -31,6 +32,10 @@ sub new {
 			default_headers => { 'hue-application-key' => $args{user} },
 		),
 		json    => JSON->new->canonical,
+		# seconds to wait before each new try when the bridge is overloaded
+		busy_wait  => $args{busy_wait} || [ 0.25, 0.5, 0.75, 1 ],
+		busy_until => 0,
+		sleep      => $args{sleep} || \&Time::HiRes::sleep,
 		lights  => {},   # v1 number -> uuid
 		groups  => {},   # v1 number -> grouped_light uuid
 		v1_of   => {},   # light uuid -> v1 number
@@ -67,7 +72,25 @@ sub _request {
 	my %opts;
 	$opts{content} = $self->{json}->encode($data) if $data;
 	$opts{headers} = { 'Content-Type' => 'application/json' } if $data;
-	my $res = $self->{http}->request($method, "https://$self->{host}/clip/v2/$path", \%opts);
+	# 429 or 503: the bridge is overloaded, e.g. by many commands or other apps, and
+	# has not taken the command. Try again shortly, otherwise the lamp stays as it
+	# is. After giving up, only one try per request for 10 s, so an overloaded
+	# bridge does not hold up the daemon with every command.
+	my @wait = $self->{now}->() < $self->{busy_until} ? () : @{ $self->{busy_wait} };
+	my $res;
+	for my $s (@wait, undef) {
+		$res = $self->{http}->request($method, "https://$self->{host}/clip/v2/$path", \%opts);
+		if ($res->{status} !~ /^(?:429|503)$/) {
+			$self->{busy_until} = 0;
+			last;
+		}
+		if (!defined $s) {
+			$self->{busy_until} = $self->{now}->() + 10 if @wait;
+			last;
+		}
+		$self->_log(7, "$method $path: bridge is busy ($res->{status}), next try in $s s");
+		$self->{sleep}->($s);
+	}
 	my $out = eval { decode_json($res->{content}) };
 	if (!$res->{success}) {
 		my @err = $out && ref $out->{errors} eq 'ARRAY' ? map { $_->{description} } @{ $out->{errors} } : ();

@@ -148,4 +148,40 @@ ok($rs, 'added resource -> resync');
 	is(scalar @put, 4, 'no PUT to an unreachable bridge');
 }
 
+# overloaded bridge (429/503): try again, but not forever
+{
+	package FakeHttp;
+	sub new { my ($c, @s) = @_; return bless { status => [@s], count => 0 }, $c }
+	sub request {
+		my ($self) = @_;
+		$self->{count}++;
+		my $s = @{ $self->{status} } > 1 ? shift @{ $self->{status} } : $self->{status}[0];
+		return { status => $s, reason => 'x', success => $s == 200, content => $s == 200 ? '{"data":[],"errors":[]}' : '' };
+	}
+	package main;
+	my $t = 100;
+	my @slept;
+	my $driver = sub {
+		my $d = Lox2Hue::Driver::HueV2->new(host => 'x', user => 'k', no_events => 1, now => sub { $t }, sleep => sub { push @slept, shift });
+		@$d{qw(mapped lights http)} = (1, { 3 => 'L3' }, FakeHttp->new(@_));
+		@slept = ();
+		return $d;
+	};
+	my $b = $driver->(429, 503, 200);
+	ok($b->set_light(3, { on => 0 }), 'command is sent after 429 and 503');
+	is_deeply([ $b->{http}{count}, @slept ], [ 3, 0.25, 0.5 ], 'three tries with a growing pause');
+	$b = $driver->(503);
+	ok(!$b->set_light(3, { on => 0 }), 'bridge stays overloaded: gives up');
+	is($b->{http}{count}, 5, 'after five tries');
+	ok(!$b->set_light(3, { on => 0 }), 'next command within 10 s');
+	is($b->{http}{count}, 6, 'only one try');
+	$t = 111;
+	$b->{http} = FakeHttp->new(503, 200);
+	ok($b->set_light(3, { on => 0 }), 'after 10 s it tries several times again');
+	for my $status (400, 404, 599) {
+		$b = $driver->($status);
+		ok(!$b->set_light(3, { on => 0 }) && $b->{http}{count} == 1, "status $status is not repeated");
+	}
+}
+
 done_testing();
