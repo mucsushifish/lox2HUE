@@ -25,6 +25,7 @@ use lib "$lbpbindir/lib";
 use Lox2Hue::Driver::HueV1;
 use Lox2Hue::Driver::HueV2;
 use Lox2Hue::Bridges qw(bridge_list channel_bridge);
+use Lox2Hue::Text qw(from_config to_config);
 
 my $cfgfile = "$lbpconfigdir/lox2hue.json";
 my $cgi     = CGI->new;
@@ -86,13 +87,13 @@ exit;
 sub reply {
 	my ($data, $status) = @_;
 	print $cgi->header(-type => 'application/json', -charset => 'utf-8', -status => $status || 200);
-	print JSON->new->canonical->encode($data);
+	print JSON->new->utf8->canonical->encode($data);
 	return;
 }
 
 sub read_config {
 	my $c = LoxBerry::JSON->new->open(filename => $cfgfile, readonly => 1);
-	return $c || {};
+	return $c ? from_config($c) : {};
 }
 
 sub post_json {
@@ -119,7 +120,7 @@ sub ajax {
 		my $obj = LoxBerry::JSON->new;
 		my $cfg = $obj->open(filename => $cfgfile, lockexclusive => 1);
 		return reply({ error => 'cannot open configuration' }, 500) if !$cfg;
-		%$cfg = %$clean;
+		%$cfg = %{ to_config($clean) };
 		$obj->write;
 		return reply({ ok => 1 });
 	}

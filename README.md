@@ -117,6 +117,7 @@ Hinweis: Die Lichtsteuerung von Loxone hat keinen Eingang für einen Ist-Zustand
     bin/lib/Lox2Hue/Wakeup.pm          Lichtwecker
     bin/lib/Lox2Hue/Scenes.pm          Szenen-Kanäle
     bin/lib/Lox2Hue/State.pm           Rückmeldungen nach MQTT
+    bin/lib/Lox2Hue/Text.pm            Umlaute in der Konfiguration
     bin/lib/Lox2Hue/Driver/HueV2.pm    Treiber Hue API v2 (+ EventStream.pm)
     bin/lib/Lox2Hue/Driver/HueV1.pm    Treiber Hue API v1
     webfrontend/htmlauth/index.cgi     Weboberfläche und AJAX
